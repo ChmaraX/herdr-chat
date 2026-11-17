@@ -1,7 +1,7 @@
 # Multiple agents, one chat UI
 
-Goal: the same chat UI (mod `chat`) for **Pi, Claude Code, Codex and
-Antigravity**, then others. The rule: nothing provider-specific is hard-coded outside an adapter
+Goal: the same chat UI (mod `chat`) for **Pi, Claude Code, Codex,
+Antigravity and Devin**, then others. The rule: nothing provider-specific is hard-coded outside an adapter
 (`host/providers/<agent>/`); the core and the mod read capabilities and the
 adapter's answers. The ids and names are listed once on each side:
 `host/providers/index.ts` (the host) and `herdr-app/mods/chat/util.js` (the mod; a mod
@@ -19,7 +19,8 @@ host core (provider-neutral)
    ├── host/providers/pi/       pi --mode rpc           (today's pi-rpc.ts + the Pi half of chat.ts/timeline.ts)
    ├── host/providers/claude/   Claude Code, structured mode (see research)
    ├── host/providers/codex/    Codex app-server JSON-RPC (see research)
-   └── host/providers/agy/      Antigravity `agy acp` (ACP, JSON-RPC 2.0; host/providers/jsonrpc.ts, shared with Codex)
+   ├── host/providers/agy/      Antigravity `agy acp` (ACP, JSON-RPC 2.0; host/providers/jsonrpc.ts, shared with Codex)
+   └── host/providers/devin/    Devin `devin acp` (ACP; its own rpc.ts; no steer, fork, thinking levels or cost)
 ```
 
 An **adapter** owns:
@@ -98,9 +99,9 @@ What else differs, from each agent's own mechanism, not from the chat:
   restarts and the update question all act on that one. Its orphan sweep ends
   a chat's other host terminals (a second host from before the claim).
 - **Launcher:** ⌘I opens `new-chat`, which offers each agent install found.
-- The provider is a chat prop: `{chat, cwd, provider}`. The host gets it as `serve --provider pi|claude|codex|agy`.
+- The provider is a chat prop: `{chat, cwd, provider}`. The host gets it as `serve --provider pi|claude|codex|agy|devin`.
 - The registry records it, so reopening uses the same provider.
-- The Herdr agent status (OSC 7501) reports `app=pi|claude|codex|antigravity` (the registry's `herdrApp`, else the id), so Herdr shows the right icon.
+- The Herdr agent status (OSC 7501) reports `app=pi|claude|codex|antigravity|devin` (the registry's `herdrApp`, else the id), so Herdr shows the right icon.
 
 ## Adding an agent
 
