@@ -1629,7 +1629,7 @@ export class Chat {
     const run = unwrapEnv(argv).argv;
     const program = programName(run[0] ?? "") === "node" && run[1] ? run[1] : run[0];
     if (!token || !program) return Promise.resolve(null);
-    const names = new Set(["pi", "claude", "codex", programName(program)]);
+    const names = new Set(["pi", "claude", "codex", "devin", programName(program)]);
     return commandLines().then((procs) => {
       for (const { pid, args } of procs) {
         if (pid === process.pid || !args.includes(token)) continue;

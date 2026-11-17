@@ -1,6 +1,6 @@
 # herdr-chat
 
-A native chat for coding agents (Pi, Claude Code, Codex, Antigravity) in the [Herdr](https://herdr.dev) desktop
+A native chat for coding agents (Pi, Claude Code, Codex, Antigravity, Devin) in the [Herdr](https://herdr.dev) desktop
 app, in place of their terminal UIs. Each agent is the CLI the person already uses, with their login, settings and
 sessions; the chat only draws it.
 
