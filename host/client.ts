@@ -4,10 +4,13 @@ import type { Socket } from "node:net";
 import { LineFramer } from "./framing.ts";
 import { readRegistry } from "./registry.ts";
 import type { RegistryEntry } from "./registry.ts";
+import { applyDelta } from "./delta.ts";
 
 type Rec = Record<string, any>;
 
 export class ChatClient {
+  /** Ask the host for streaming deltas in the hello (tests and the benchmark turn it on). */
+  static deltas = false;
   socket!: Socket;
   state: any = {};
   items: any[] = [];
@@ -64,7 +67,7 @@ export class ChatClient {
         reject(new Error("Connection closed"));
         this.notify();
       });
-      s.on("connect", () => s.write(JSON.stringify({ t: "hello", v: 1, token, client: kind }) + "\n"));
+      s.on("connect", () => s.write(JSON.stringify({ t: "hello", v: 1, token, client: kind, ...(ChatClient.deltas ? { deltas: true } : {}) }) + "\n"));
     });
   }
 
@@ -92,7 +95,10 @@ export class ChatClient {
         }
         for (const it of rec.upsert ?? []) {
           const i = this.items.findIndex((x) => x.id === it.id);
-          if (i >= 0) this.items[i] = it;
+          if (it.d === 1) {
+            if (i < 0) throw new Error(`delta for an unknown item ${it.id}`);
+            this.items[i] = applyDelta(this.items[i], it);
+          } else if (i >= 0) this.items[i] = it;
           else this.items.push(it);
         }
         const rm = new Set(rec.remove ?? []);

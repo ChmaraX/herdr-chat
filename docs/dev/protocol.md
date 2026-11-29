@@ -134,6 +134,16 @@ images, the agent), `serve` claims the chat (`host/claim.ts`):
   50 ms. Changes to `phase`, `dialog`, `queue` and errors flush immediately.
   An item is always sent whole (bounded, see Limits), never as a diff.
 
+### Deltas
+
+A client that sends `deltas: true` in its `hello` gets a streaming assistant or thinking item it already has
+(from a snapshot or an earlier patch) in `upsert` as a delta instead of the whole item:
+`{ "id", "kind", "d": 1, … }`, with only the fields that changed; `text` that grew as `textAppend` (what was added);
+`blocks` as `blocksFrom: n` (the first `n` blocks are unchanged) and `blocks` (the rest); `unset: [fields]` for removed ones.
+Apply: `{ ...old, ...fields }`, then `text = old.text + textAppend`, `blocks = old.blocks.slice(0, n).concat(blocks)`, delete `unset`.
+A delta for an item the client lacks means it is out of step: resync. A snapshot resets what the host assumes the client has,
+so the next patch for a streaming item may carry it whole. A client without `deltas: true` always gets whole items.
+
 ## ChatState
 
 ```ts
