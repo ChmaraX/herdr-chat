@@ -7,6 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { MOD, alpha, count, icon, money, providerIcon, spans, spansText, unwrapHc } from "./util.js";
+import { CACHE_TTL_MS, cacheLabel, cacheLeft } from "./cache.js";
 import { withKey } from "./shortcuts.js";
 import { planProgress, planSteps } from "./cards.js";
 
@@ -90,6 +91,16 @@ export function footerControls(v, t, { width }) {
       .when(u.percent != null, (e) => e.child(ring(u.percent, t)).when(!small, (x) => x.child(div().text_size(11.5).child(`${Math.round(u.percent)}%`))))
       .when(cost != null, (e) => e.child(div().text_size(11.5).text_color(t.dim).child(money(cost)))));
     drawn.push("context", ...(cost != null ? ["cost"] : []));
+  }
+  {
+    const leftMs = tier === "xs" || v.sub ? null : cacheLeft(v.store.items, provider);
+    if (leftMs != null) {
+      const label = cacheLabel(leftMs);
+      const warm = label !== "cold";
+      left.push(chipEl("chip-cache", t, { tip: warm ? `Prompt cache warm: ${label} left (${CACHE_TTL_MS[provider] / 60000} min after the last reply)` : "Prompt cache cold: the next message re-reads the whole context" })
+        .px(6).child(icon("clock", 12)).child(div().text_size(11.5).text_color(warm ? t.muted : t.dim).opacity(warm ? 1 : 0.7).child(label)));
+      drawn.push("cache");
+    }
   }
   v.footerChips = drawn;
   // Statuses: as many chips as fit, then "+N".

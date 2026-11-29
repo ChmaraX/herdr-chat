@@ -37,6 +37,7 @@ import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHos
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
+import { cacheLeft } from "./cache.js";
 import { buildRows, cardLive, defaultOpen, groupCards } from "./rows.js";
 import { space } from "./space.js";
 import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
@@ -404,6 +405,12 @@ export default class HerdrChat extends View {
       this.copiedAt.delete(k);
       changed = true;
       if (k.startsWith("code:")) this.setCodeProps(k.slice(5), null, cx);
+    }
+    // The prompt cache chip counts down by the second, only while this tab is the shown one.
+    if (shown) {
+      const left = cacheLeft(this.store.items, this.providerId());
+      const sec = left == null ? null : Math.max(0, Math.ceil(left / 1000));
+      if (sec !== this.cacheSec) { this.cacheSec = sec; changed = true; }
     }
     if (this.flashText && Date.now() - this.flashText.at > 6000) { this.flashText = null; changed = true; }
     if (this.confirmClose && Date.now() - this.confirmClose > 10000) { this.confirmClose = null; changed = true; }
