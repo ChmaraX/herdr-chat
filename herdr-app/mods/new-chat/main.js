@@ -106,11 +106,10 @@ const term = (addr) => terminals().find((t) => t.address === addr);
 const word = (s) => (typeof s === "string" ? s : s?.state ?? null);
 const NAMES = Object.fromEntries(CHOICES.map((c) => [c.id, c.label]));
 
-// Herdr's names for the agents a TUI can continue as a chat (its status reports Claude Code as claude-code) → ours.
-// Kept the same as chat-menu's copy. Antigravity isn't one: its chat can't take over a running TUI.
-const HERDR_AGENTS = { pi: "pi", claude: "claude", "claude-code": "claude", codex: "codex" };
-// knownAgents() keys → our ids, for the launcher's installed check (every agent of CHOICES).
-const KNOWN_AGENTS = { ...HERDR_AGENTS, agy: "agy", antigravity: "agy" };
+// Herdr's names for the agents (its status reports Claude Code as claude-code, Antigravity as antigravity) → ours:
+// every agent of CHOICES, for the launcher's installed check (knownAgents() keys) and for Continue as chat (a TUI's
+// agent). Kept the same as chat-menu's copy.
+const HERDR_AGENTS = { pi: "pi", claude: "claude", "claude-code": "claude", codex: "codex", agy: "agy", antigravity: "agy" };
 
 /** The agent a terminal runs, as Herdr reports it (an id of CHOICES), else null. */
 export function agentOf(t) {
@@ -369,7 +368,7 @@ export default class NewChat extends View {
       try {
         const known = await knownAgents();
         this.installed = Object.fromEntries(CHOICES.filter((c) => !c.isTerminal)
-          .map((c) => [c.id, known.find((a) => KNOWN_AGENTS[a.key] === c.id)?.installed !== false]));
+          .map((c) => [c.id, known.find((a) => HERDR_AGENTS[a.key] === c.id)?.installed !== false]));
         setShared(INSTALLED_CACHE, this.installed);
       } catch {}
       cx.notify();

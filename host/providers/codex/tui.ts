@@ -53,7 +53,7 @@ function meta(file: string): { cwd: string | null; model: string | null; effort:
 }
 
 export function codexTuiSession(q: TuiQuery): TuiSession {
-  let file = openFiles(processTree(q.pid)).find((f) => /\/rollout-[^/]*\.jsonl$/.test(f)) ?? null;
+  let file = (openFiles(processTree(q.pid)) ?? []).find((f) => /\/rollout-[^/]*\.jsonl$/.test(f)) ?? null;
   if (!file) {
     const since = (processStart(q.pid) ?? Date.now() - 86_400_000) - 5000;
     const cwd = real(q.cwd);

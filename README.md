@@ -41,8 +41,8 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   `/tui` continues the session there.
 - **`/fork`** - a new session up to any earlier message, with that message
   back in the composer.
-- **Continue as chat** - right-click a running Pi, Claude Code or Codex
-  terminal → **Continue as chat**: the chat takes over its session.
+- **Continue as chat** - right-click a running Pi, Claude Code, Codex or
+  Antigravity terminal → **Continue as chat**: the chat takes over its session.
 - **Sub-agent chats** - your agents start their helpers as chats. Click a
   helper's row in the agents list to read along or type to it.
 - **A normal Herdr agent** - each chat has a status in the agents list and

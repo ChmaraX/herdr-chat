@@ -61,28 +61,28 @@ These are refined after the Claude and Codex research.
 
 ### Capabilities (in `ChatState.capabilities`, the mod adapts)
 
-| capability | Pi | Claude Code | Codex |
-|---|---|---|---|
-| `steer`, `followUp` | yes | yes | yes |
-| `thinkingLevels` | off…xhigh | the model's efforts | the model's efforts |
-| `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan |
-| `extensionUi` (statuses, widgets) | yes | no | no |
-| `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no |
-| `rename`, `fork` | yes | yes | yes |
-| `images` | per model | yes | per model |
-| `cost` | yes | yes | no (tokens only) |
-| `tui` | yes | yes | yes |
+| capability | Pi | Claude Code | Codex | Antigravity |
+|---|---|---|---|---|
+| `steer`, `followUp` | yes | yes | yes | no (the host holds mid-run messages) / yes |
+| `thinkingLevels` | off…xhigh | the model's efforts | the model's efforts | the model's thought levels |
+| `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan |
+| `extensionUi` (statuses, widgets) | yes | no | no | no |
+| `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | no / no |
+| `rename`, `fork` | yes | yes | yes | no |
+| `images` | per model | yes | per model | yes |
+| `cost` | yes | yes | no (tokens only) | no (tokens only) |
+| `tui` | yes | yes | yes | yes (`agy --conversation <id>`) |
 
 What else differs, from each agent's own mechanism, not from the chat:
 
-| | Pi | Claude Code | Codex |
-|---|---|---|---|
-| Terminal utilities (`utilityCommand`) | login, settings, scoped-models | login, settings (`/config`) | login |
-| TUI commands (`tuiCommands`) | its built-ins RPC doesn't run (tree, export, share, session…) | its terminal-only commands (doctor, theme…) | its TUI's (init, status, review, diff, mcp…) |
-| Another process on the session | the lock extension | its `~/.claude/sessions` registry (`sessionHolder`) | its "active writer" error |
-| The chat follows a session switch made in `/tui` | yes (the lock extension's hand-off file) | no | no |
-| Continue as chat: the TUI's session (`tui.ts`) | the lock extension's label | its `~/.claude/sessions/<pid>.json` | the rollout it has open, else the newest in its folder |
-| The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork |
+| | Pi | Claude Code | Codex | Antigravity |
+|---|---|---|---|---|
+| Terminal utilities (`utilityCommand`) | login, settings, scoped-models | login, settings (`/config`) | login | none |
+| TUI commands (`tuiCommands`) | its built-ins RPC doesn't run (tree, export, share, session…) | its terminal-only commands (doctor, theme…) | its TUI's (init, status, review, diff, mcp…) | none |
+| Another process on the session | the lock extension | its `~/.claude/sessions` registry (`sessionHolder`) | its "active writer" error | none (the chat's lock only) |
+| The chat follows a session switch made in `/tui` | yes (the lock extension's hand-off file) | no | no | no |
+| Continue as chat: the TUI's session (`tui.ts`) | the lock extension's label | its `~/.claude/sessions/<pid>.json` | the rollout it has open, else the newest in its folder | the conversation database it has open (none on Windows: no open-file list) |
+| The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork | ACP `plan` updates, each one replaces the plan |
 
 ## Process (one host process per chat)
 
@@ -106,5 +106,5 @@ What else differs, from each agent's own mechanism, not from the chat:
 
 1. `host/providers/<id>/`: the adapter (`ProviderAdapter`), its `tools.ts` (ToolMap), a fake agent under `tests/fake-<id>/`, host tests.
 2. Register it in `host/providers/index.ts` (with `herdrApp` when Herdr names it differently), and its name and icon in `herdr-app/mods/chat/util.js` (`PROVIDER_NAMES`, `icons/providers/<id>.svg`).
-3. The launcher's entry (`herdr-app/mods/new-chat/main.js` `CHOICES`, and `KNOWN_AGENTS` for Herdr's name of it; `HERDR_AGENTS` there and in chat-menu only when Continue as chat works for it), its key name (`install/keys.ts`), its template in the sub-agents note and, if it reads one, its instruction file (`install/instructions.ts`), `PROVIDERS` in `install/app.sh`, and `updateArgv` in `herdr-app/mods/new-chat/update.js`.
+3. The launcher's entry (`herdr-app/mods/new-chat/main.js` `CHOICES`, and `HERDR_AGENTS` there and in chat-menu for Herdr's names of it), its `tuiSession` for Continue as chat (`host/providers/<id>/tui.ts`), its key name (`install/keys.ts`), its template in the sub-agents note and, if it reads one, its instruction file (`install/instructions.ts`), `PROVIDERS` in `install/app.sh`, and `updateArgv` in `herdr-app/mods/new-chat/update.js`.
 4. An agent that can't take a message mid-run says `capabilities.steer: false`: the host then holds every such message as a follow-up (protocol.md v3.2).

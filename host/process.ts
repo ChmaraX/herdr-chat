@@ -30,7 +30,8 @@ type Backend = {
   stamp(pid: number): string | "gone" | null;
   commandLine(pid: number): string[] | null;
   commandLines(): Promise<CmdLine[]>;
-  openFiles(pids: number[]): string[];
+  /** null: this OS can't tell (no lsof). */
+  openFiles(pids: number[]): string[] | null;
   /** An argv that runs `command args` with `env` set (the hand-off's TUI): `env K=V …` where there's an env program. */
   withEnv(env: Record<string, string>, command: string, args: string[]): string[];
 };
@@ -198,7 +199,7 @@ const win: Backend = {
     }
   },
   commandLines: () => winProcessesAsync().then((procs) => procs.map((p) => ({ pid: p.pid, args: splitCommandLine(p.cmdline) }))),
-  openFiles: () => [], // no lsof: the callers fall back (Codex: the folder's newest session)
+  openFiles: () => null, // no lsof: the callers fall back (Codex: the folder's newest session) or say why not
   withEnv(env, command, args) {
     const kv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
     return kv.length ? [process.execPath, "-e", ENV_SCRIPT, ...kv, command, ...args] : [command, ...args];
@@ -241,7 +242,7 @@ export const startStamp = (pid: number) => os.stamp(pid);
 export const commandLine = (pid: number) => os.commandLine(pid);
 /** Every process's command line. Rejects when they can't be read. */
 export const commandLines = () => os.commandLines();
-/** The files the processes have open, or [] (always on Windows). */
+/** The files the processes have open; null where the OS can't tell (Windows). */
 export const openFiles = (pids: number[]) => os.openFiles(pids);
 /** An argv that runs `command args` with `env` set (unwrapEnv reads it back). */
 export const withEnv = (env: Record<string, string>, command: string, args: string[]) => os.withEnv(env, command, args);
