@@ -116,8 +116,8 @@ finds the session its own way (`host/providers/<agent>/tui.ts`):
   (`~/.gemini/antigravity-cli/conversations/<id>.db`, or its SQLite `-wal`,
   `-shm` or `-journal` file). No guess from the newest one: its folder is
   inside agy's database, so a guess could take another TUI's conversation.
-  None open (no message yet), two open, or no open-file list (Windows): it
-  says why.
+  None open (no message yet) or two open: it says why. Windows lists no open
+  files, so there the menu shows the item disabled ("Not on Windows").
 
 Then:
 

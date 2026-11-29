@@ -126,8 +126,9 @@ const posix: Backend = {
     try {
       return names(execFileSync("lsof", ["-p", pids.join(","), "-Fn"], { encoding: "utf8", timeout: 5000 }));
     } catch (e) {
-      const out = (e as { stdout?: string }).stdout;
-      return typeof out === "string" ? names(out) : [];
+      // lsof exits 1 when a pid has nothing to list: its output still counts. Not run, or cut off: can't tell.
+      const err = e as { stdout?: string; code?: unknown; signal?: unknown };
+      return typeof err.code === "string" || err.signal || typeof err.stdout !== "string" ? null : names(err.stdout);
     }
   },
   withEnv(env, command, args) {

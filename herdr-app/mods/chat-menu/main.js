@@ -16,6 +16,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, closeOverlay, nextCommand, openOverlay, props, readTextFile, run, terminals, theme } from "herdr";
 import * as fs from "fs/promises";
+import os from "os";
 
 function chatOf(p) {
   if (p?.tab !== "pane") return null;
@@ -24,6 +25,8 @@ function chatOf(p) {
   return chat && t.state === "live" ? { chat, address: t.address, provider: t.labels["herdr-chat.provider"] ?? null } : null;
 }
 
+// Windows (as new-chat's WIN).
+const WIN = ["windows", "win32"].includes(os.platform());
 const word = (s) => (typeof s === "string" ? s : s?.state ?? null);
 // Herdr's names for the agents (its status reports Claude Code as claude-code, Antigravity as antigravity) → ours.
 // A copy of new-chat's.
@@ -35,6 +38,8 @@ export function cantContinue(t) {
   if (!t || t.state !== "live") return { why: "not live" };
   if (t.labels?.["herdr-chat.chat"]) return { why: "already a chat" };
   if (!agentOf(t)) return { why: "not an agent's TUI" };
+  // Antigravity's conversation is the file its TUI has open, which Windows doesn't list (host/providers/agy/tui.ts).
+  if (agentOf(t) === "agy" && WIN) return { why: "Antigravity can't continue as a chat on Windows: use /resume in a new Antigravity chat.", note: "Not on Windows" };
   // Another machine's agent ("box/t7"): it runs there, and a chat's host would run here.
   const machine = machineOf(t.address);
   if (machine) return { why: `This agent runs on ${machine}: chats run on this computer only.`, note: `On ${machine}` };
