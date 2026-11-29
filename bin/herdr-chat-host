@@ -1,6 +1,7 @@
 #!/bin/sh
 # herdr-chat-host shim: resolves its own symlinks, then runs the host: host/main.js in a
-# release (built, Node 20+), else host/main.ts in a clone (Node 24+ runs the TypeScript).
+# release (built, Node 20+), else, in a clone, the newest dist/ build if it is up to date, else host/main.ts
+# (Node 24+ runs the TypeScript).
 self="$0"
 while [ -L "$self" ]; do
   link=$(readlink "$self")
@@ -10,5 +11,11 @@ while [ -L "$self" ]; do
   esac
 done
 root="$(cd "$(dirname "$self")/.." && pwd)"
-main="$root/host/main.js"; [ -f "$main" ] || main="$root/host/main.ts"
+main="$root/host/main.js"
+if [ ! -f "$main" ]; then
+  main="$root/host/main.ts"
+  # A clone with a build (npm run build): run it while no host source is newer than it (a stale build never wins).
+  built=$(ls -d "$root"/dist/herdr-chat-*/host/main.js 2>/dev/null | tail -n 1)
+  if [ -n "$built" ] && [ -z "$(find "$root/host" -name '*.ts' -newer "$built" 2>/dev/null | head -n 1)" ]; then main="$built"; fi
+fi
 exec "${HERDR_CHAT_NODE:-node}" "$main" "$@"

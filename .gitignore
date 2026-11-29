@@ -11,3 +11,4 @@ node_modules/
 **/jsconfig.json
 /dist/
 __pycache__/
+/dist-build.log
