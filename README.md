@@ -8,7 +8,7 @@
   <a href="#features">features</a> · <a href="#install">install</a> · <a href="#quick-start">quick start</a> · <a href="#keys">keys</a> · <a href="#configuration">configuration</a> · <a href="#limitations">limitations</a> · <a href="CHANGELOG.md">changelog</a>
 </p>
 
-A native chat for **Pi, Claude Code and Codex** in the
+A native chat for **Pi, Claude Code, Codex and Antigravity** in the
 [Herdr](https://herdr.dev) desktop app, in place of their terminal UIs. Each
 agent is the CLI you already use, with your login, settings, extensions,
 skills and sessions. The chat only draws it.
@@ -21,8 +21,8 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
 
 ## Features
 
-- **One chat for three agents** - the same timeline, keys and pickers for Pi,
-  Claude Code and Codex. Each control shows only where the agent supports it.
+- **One chat for four agents** - the same timeline, keys and pickers for Pi,
+  Claude Code, Codex and Antigravity. Each control shows only where the agent supports it.
 - **Readable answers** - streaming markdown, highlighted code, Mermaid
   diagrams you can zoom, and tool cards with diffs and exit codes.
 - **Approvals** - allow once, always, or deny with a reason, by key.
@@ -52,8 +52,8 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
 - The **Herdr desktop app** (0.1.12 or later), and herdr-core (`hc`) on
   `PATH`.
 - **Node 20** or later.
-- At least one agent on `PATH`, signed in: `pi` (1.5 or later), `claude` or
-  `codex`.
+- At least one agent on `PATH`, signed in: `pi` (1.5 or later), `claude`,
+  `codex` or `agy` (Antigravity).
 - macOS, Linux or Windows. On Linux, pasting an image needs `wl-paste`
   (wl-clipboard, Wayland) or `xclip` (X11), and large images are shrunk with
   ImageMagick when it's installed (else sent as they are). On Windows, the
@@ -90,8 +90,9 @@ window to "add the mod at github.com/ChmaraX/herdr-chat".
 
 ## Quick start
 
-1. **Open a chat.** ⌘I, then **P**i, **C**laude Code or Code**X**. It opens
-   in a new tab, in the focused terminal's folder.
+1. **Open a chat.** ⌘I, then **P**i, **C**laude Code, Code**X** or **A**ntigravity
+   (or **T**erminal for a plain shell). It opens in a new tab, in the focused
+   terminal's folder. The launcher lists only the agents you have installed.
 2. **Talk to it.** Enter sends. `@` finds files; paste or drop an image to
    attach it. While it works, Enter steers and ⌥Enter queues; Esc stops.
 3. **Pick a model or effort.** Click the chips under the composer, or
@@ -162,7 +163,8 @@ another URL with GitHub's release JSON.
 - **Continue as chat on Codex guesses the session** when Codex runs on its
   shared daemon (the default): the newest session in that folder. With
   `codex --no-daemon` it's exact.
-- **Codex reports no cost**, so its meter shows tokens only.
+- **Codex and Antigravity report no cost**, so their meters show tokens only.
+- **Antigravity: no Continue as chat** yet. Open a new Antigravity chat and use `/resume`.
 - **Not in the command palette.** Use the keys.
 
 ## Development

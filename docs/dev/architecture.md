@@ -13,7 +13,8 @@ Herdr tab
                │  one adapter per agent (providers.md)
                ├─ pi --mode rpc
                ├─ claude -p  (stream-json + control protocol)
-               └─ codex app-server  (JSON-RPC)
+               ├─ codex app-server  (JSON-RPC)
+               └─ agy acp  (ACP, JSON-RPC 2.0)
 ```
 
 ## The host (`host/`, `bin/herdr-chat-host`)
