@@ -1,12 +1,15 @@
 ---
 name: pull-request
-description: How to write a herdr-chat pull request's text (What / Why / Visual / Verification & proof) and make its before/after clips with the test box's `box scene`. Use every time you open a PR, or write or change a PR's title or description, in this repo.
+description: How to write a herdr-chat pull request's text (What / Why / Visual / Verification & proof) and make its before/after clips with the test box's `box scene`. Use every time you open a PR, push to a branch that has one, or write or change a PR's title or description, in this repo.
 ---
 
 # Pull requests in herdr-chat
 
 The title: Conventional Commits (`fix(area): …`, `feat(area): …`), under 72 characters, plain words. CI checks it,
 and the changelog and the version come from it.
+
+Before you open it, what CI runs passes (`AGENTS.md`, "How to verify a change"). For code you didn't write, run it
+in the box: `tests/box/box typecheck <item>`, `tests/box/box test <item>`.
 
 ## The text
 
@@ -23,7 +26,7 @@ Write in ASD-STE100 Simplified Technical English.
 
 Explain why this change was made and why it's beneficial. Try to explain it with an actual user example: before, the
 user did this and got this error; now the user does this and gets this, and that's good because...
-Or, before the chat took 2s to open, now it takes 300ms, which makes the user interaction faster.
+Or, before the chat took 2 s to open, now it takes 300 ms, which makes the user interaction faster.
 
 ### Visual
 
@@ -31,13 +34,13 @@ Try to add one visual artifact, whichever suits the change best:
 
 - a Mermaid diagram (state, flow, hierarchy, whatever fits best);
 - a benchmark chart (`benchmark-chart` skill) if the change is about a difference in size, performance and so on;
-- a screenshot if it relates to the product's UI.
-- anything else that would be absolutely useful and beneficial in that specific case
+- a screenshot if it relates to the product's UI;
+- anything else that would be absolutely useful and beneficial in that specific case.
 
 ### Verification & proof
 
-Always try to verify the change at runtime, on the most faithful reproduction there is: the test box, the real
-Herdr app built from the change.
+Always try to verify the change at runtime, on the most faithful reproduction there is: the test box, with herdr-chat
+built from the change, in the real Herdr.
 
 The output is a before/after artifact: a screenshot if the change is simple, otherwise a video. What matters is to
 show how it behaves from the actual user's point of view, so anyone watching sees the exact problem before and the
@@ -53,29 +56,35 @@ types, CI), say how it was checked.
 
 ## Making the before/after
 
-One scene, run twice with `box scene` (`tests/box/README.md`, "The scene"): on `main` it must fail on the bug's
-`FAIL` line, on your branch it must pass. Write the scene outside the worktree (it's proof, not part of the PR),
-with `setup`, `play`, `check` and `crop`; `tests/box/scenes/model-picker.sh` is the example.
+One scene, run twice with `box scene` ([tests/box/README.md](../../../tests/box/README.md)): on `main` it must fail on the
+bug's `FAIL` line, on your branch it must pass. Write the scene outside the worktree (it's proof, not part of the
+PR), with `setup`, `play`, `check` and `crop`. Commit first: the box copies the committed state.
+
+The repo has one side, the Herdr app, so a scene needs no side line. Example: `tests/box/scenes/model-picker.sh`.
 
 ```sh
-git worktree add --detach ../hc-main origin/main && (cd ../hc-main && npm ci --ignore-scripts)
-tests/box/box up pr-main ../hc-main
-tests/box/box scene pr-main ~/scenes/my-fix.sh --run before    # scene: …/pr-main/before (exit 1)
+tests/box/box build                                     # once, and after Cargo.lock or the box changes on main
+git worktree add --detach ../main-wt origin/main && (cd ../main-wt && npm ci --ignore-scripts)
+tests/box/box up pr-main ../main-wt
+tests/box/box scene pr-main ~/scenes/my-fix.sh --run before    # scene: <before dir> (exit 1)
 tests/box/box up pr-mine .
-tests/box/box scene pr-mine ~/scenes/my-fix.sh --run after     # scene: …/pr-mine/after (exit 0)
-tests/box/box down pr-main; tests/box/box down pr-mine
+tests/box/box scene pr-mine ~/scenes/my-fix.sh --run after     # scene: <after dir> (exit 0)
+tests/box/box down pr-main; tests/box/box down pr-mine; git worktree remove ../main-wt
 ```
 
-Look at both clips (`<dir>/box/clip.mp4`, or the frames in `<dir>/box/frames/`) before you attach them: the bug
-must show in the first and be gone in the second. Then attach the two clips, each with its alt text, and put
-them in the body under "Verification & proof" (`gh` rewrites the local paths to the uploaded URLs):
+Look at both clips (`<dir>/box/clip.mp4`) before you attach them: the bug must show in the first and be gone in the
+second. Before and after that look the same are a finding, not proof: check that the scene drives the path you
+changed. Then attach the two clips, each with its alt text, and put them in the body under "Verification & proof"
+(`gh` rewrites the local paths to the uploaded URLs):
 
 ```sh
-cp ~/.cache/herdr-chat-box/pr-main/before/box/clip.mp4 ./before.mp4
-cp ~/.cache/herdr-chat-box/pr-mine/after/box/clip.mp4 ./after.mp4
+cp <before dir>/box/clip.mp4 ./before.mp4
+cp <after dir>/box/clip.mp4 ./after.mp4
 gh pr create --title "fix(chat): …" --body-file body.md \
   --attach './before.mp4#Before: …' --attach './after.mp4#After: …'
 # (an open PR: gh pr edit --body-file body.md --attach …)
 ```
 
 If some uploads fail, `gh` exits non-zero but keeps the ones that worked: attach the missing ones again.
+
+Without Docker: `tests/e2e/run.sh` runs the same flows on a Mac, in a private, hidden app (trusted code only).
