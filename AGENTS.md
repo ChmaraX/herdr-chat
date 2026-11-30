@@ -4,6 +4,8 @@ A native chat for coding agents (Pi, Claude Code, Codex, Antigravity) in the [He
 app, in place of their terminal UIs. Each agent is the CLI the person already uses, with their login, settings and
 sessions; the chat only draws it.
 
+It has one side, the Herdr app: the chat is a set of app mods.
+
 ## Where things are
 
 - `host/`: the host, one process per chat (TypeScript, Node). It drives the agent and keeps the timeline.
@@ -11,7 +13,8 @@ sessions; the chat only draws it.
 - `herdr-app/mods/`: the Herdr mods (JS, GPUI): `chat` (the chat view), `chat-agents`, `chat-menu`, `new-chat`.
 - `bin/`, `install/`, `install.sh`, `extension/`: entry points, the installer, the Pi extension.
 - `tests/host/`: `npm test`, the real host against fake agents (`tests/fake-*`) and recorded sessions.
-- `tests/e2e/`: the mods in a private Herdr app. `tests/box/`: the same in a Docker box, for any code.
+- `tests/box/`: the test box (Docker, Linux, offline): the real Herdr app with this checkout's mods.
+  `tests/e2e/`: the same flows on a Mac.
 - `docs/dev/`: [architecture.md](docs/dev/architecture.md) (start here), protocol.md, providers.md, debugging.md.
 
 ## What belongs here
@@ -30,22 +33,26 @@ sessions; the chat only draws it.
   [docs/dev/protocol.md](docs/dev/protocol.md) with them.
 - Platform code (macOS, Linux, Windows) goes behind `host/process.ts` and `host/platform.ts`: callers never ask
   which OS it is.
-- Conventional Commits for commits and PR titles.
+- Conventional Commits for commits and PR titles: release-please makes the changelog and the version from them.
 
 ## How to verify a change
 
 ```sh
 npm run typecheck
 npm test
-tests/box/box scene <item> <scene.sh> --run after   # what the person sees, in the real app
+tests/box/box scene <item> <scene.sh> --run after   # what the user sees, in the real Herdr
 ```
 
-- `npm test` checks the host end to end. For what the person sees in the app, write a scene and run it with
-  `box scene` ([tests/box/README.md](tests/box/README.md)): it films the real app and checks it.
+- What the user sees: write a scene and run it with `box scene` ([tests/box/README.md](tests/box/README.md)).
+  It starts a fresh copy of the real Herdr with this checkout, films it and checks it. It must fail on `main` and
+  pass on your branch.
 - Code you didn't write (someone else's PR, a fork) runs only in the box: `box test`, `box typecheck`,
   `box scene`. The box has no network and mounts the worktree read-only.
+- New tests check what a user sees, end to end. A bug fix gets a regression test only where the scene and the
+  existing tests leave a gap.
+- Without Docker: `tests/e2e/run.sh` runs the same flows on a Mac, in a private, hidden app (trusted code only).
 
 ## Pull requests
 
-Follow the [pull-request skill](.agents/skills/pull-request/SKILL.md): the PR text, and the before/after clips
-from `box scene`.
+Follow the [pull-request skill](.agents/skills/pull-request/SKILL.md) every time you open a PR or write its text:
+the sections, and the before/after proof from `box scene`.
