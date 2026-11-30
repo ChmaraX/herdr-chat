@@ -38,7 +38,7 @@ export class CodeView extends View {
     this.focus = cx.focus_handle();
     this.sel = null; // {a, b}: where the press was and where the pointer is, as {r: line, c: column}
     this.dragging = false;
-    this.grab = null; // while dragging: {s, e, unit}, what the press took (a point, a word or a line) and what the drag extends by
+    this.grab = null; // {s, e, unit}: what the last press took (a point, a word or a line), which a drag from it extends by
     this.linesW = 0; // the lines' own width (the widest), layout px
     this.viewW = 0; // the card's width, layout px
     owners.get(this.p.owner)?.codeSel?.set(this.p.key, this); // the E2E's chat.codesel command
