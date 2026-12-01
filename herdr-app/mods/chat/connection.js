@@ -295,8 +295,10 @@ export class Connection {
       // labels yet: the app would adopt it as a visible pane. The chat adds
       // its pane, hidden, to the layout document, then labels it (main.js
       // keepHostHidden). --keep: the core keeps it, as adoption would.
-      // keepAgentsOnClose: herdr-chat.kept, and it never gets a pane (isKept), nor --keep (a
-      // shell in its place after a core restart would be no host).
+      // keepAgentsOnClose: herdr-chat.kept, and it never gets a pane (isKept), nor --keep. The core
+      // runs a paneless terminal without it, through app restarts (box scene keep-on-close); --keep
+      // only gives a lost terminal a shell after a core restart, and a shell in a kept host's place
+      // would be no host (there's no pane to show it, nor a chat to sweep it).
       "run", "--bg", "--json", ...(cfg.keepAgentsOnClose ? ["--label", "herdr-chat.kept=1"] : ["--keep"]), "--no-parent", "--cwd", this.o.cwd,
       "--label", `herdr-chat.chat=${this.o.chat}`, "--label", "herdr-chat.role=host",
       "--", ...hostArgv(cfg, host, Object.entries(env).map(([k, v]) => `${k}=${v}`)), "serve", "--chat", this.o.chat, "--cwd", this.o.cwd, "--state-dir", stateDir(), "--app-home", appHome(), "--provider", provider,

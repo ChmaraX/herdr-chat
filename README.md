@@ -150,7 +150,8 @@ another URL with GitHub's release JSON.
 `keepAgentsOnClose: true` keeps a chat's agent running when you close its
 tab (⌘W or the tab's ×): its row stays in the agents list, and a click on
 it opens the chat again, on the same agent. Right-click the row to end the
-agent. It applies to chats opened after you set it. The cost: such a chat's
+agent. It applies to agents started after you set it (a new chat, or a
+Restart); turning it off doesn't end the agents it already kept. The cost: such a chat's
 tab gets no Herdr status dot, toast or ⌘], because the agent has no pane
 there (its row in the agents list has its status). Off by default: closing
 the tab ends the agent, and `/resume` brings the session back.

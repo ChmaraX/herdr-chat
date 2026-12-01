@@ -12,7 +12,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type Base = { ok: true; base: string } | { ok: false; why: string };
+/** `note`: what the copy goes without (it is installed anyway). */
+export type Base = { ok: true; base: string; note?: string } | { ok: false; why: string };
 
 const HEADER = (from: string) => `// Herdr's shipped ${from}, copied by herdr-chat's install.sh. Don't edit: the next install replaces it.\n`;
 const DEFAULT_VIEW = /^export default class \w+ extends View\b/m;
@@ -33,8 +34,9 @@ function methodBody(src: string, name: string): string | null {
 const LIST = "let list = agents();";
 const ROW_CLICK = '.on_click(() => run("pane.focus", { pane: a.pane }))';
 
-/** The agents list: a sub-agent row's click must go through `peek(addr)`, the one method chat-agents overrides;
- *  the list's agents and an agent row's click are rewritten to go through `agents()` and `open(a)`. */
+/** The agents list: a sub-agent row's click must go through `peek(addr)`, the one method chat-agents overrides.
+ *  The list's agents and an agent row's click are rewritten to go through `agents()` and `open(a)`; a list
+ *  whose shape changed is copied as it is (no rows for kept chats, with a note), so sub-agents still open as chats. */
 export function agentsBase(src: string): Base {
   if (!DEFAULT_VIEW.test(src)) return { ok: false, why: "mods/agents/main.js has no `export default class … extends View`" };
   const peek = methodBody(src, "peek");
@@ -44,11 +46,14 @@ export function agentsBase(src: string): Base {
   if (row === null) return { ok: false, why: "mods/agents/main.js has no subRow() (the sub-agent rows)" };
   // Herdr 0.1.14: a row in a pane focuses it, any other still peeks (a chat's sub-agent has no pane).
   if (!/on_click\([^)]*\)\s*=>[^\n]*this\.peek\(/.test(row)) return { ok: false, why: "a sub-agent row's click no longer calls this.peek(): the chat override would never run" };
+  const base = HEADER("mods/agents/main.js");
   const render = methodBody(src, "render");
-  if (render === null || render.split(LIST).length !== 2) return { ok: false, why: `mods/agents/main.js's render() no longer reads \`${LIST}\` once: kept chats would have no row` };
-  if (!render.includes(ROW_CLICK)) return { ok: false, why: "an agent row's click is no longer pane.focus of its pane: a kept chat's row couldn't open it" };
-  const out = src.replace(render, render.replace(LIST, "let list = this.agents();").replaceAll(ROW_CLICK, '.on_click(() => this.open(a)).on_mouse_down("right", (_e, cx) => this.rowMenu(a, cx))'));
-  return { ok: true, base: HEADER("mods/agents/main.js") + out };
+  if (render === null || render.split(LIST).length !== 2) return { ok: true, base: base + src, note: `mods/agents/main.js's render() no longer reads \`${LIST}\` once: chats kept running (keepAgentsOnClose) get no row` };
+  if (!render.includes(ROW_CLICK)) return { ok: true, base: base + src, note: "an agent row's click is no longer pane.focus of its pane: chats kept running (keepAgentsOnClose) get no row" };
+  const rewritten = render.replace(LIST, "let list = this.agents();").replaceAll(ROW_CLICK, '.on_click(() => this.open(a)).on_mouse_down("right", (_e, cx) => this.rowMenu(a, cx))');
+  // By index, not String.replace: a `$&` or `$'` in the shipped code would be read as a pattern.
+  const at = src.indexOf(render);
+  return { ok: true, base: base + src.slice(0, at) + rewritten + src.slice(at + render.length) };
 }
 
 /** The right-click menu: chat-menu draws its items above the base view's render(). */
@@ -71,6 +76,7 @@ export function writeBases(shippedDir: string, stageDir: string): Record<string,
     if (!existsSync(src)) { out[b.mod] = `no ${src} (start the app once, so it writes its own mods)`; continue; }
     const r = b.check(readFileSync(src, "utf8"));
     if (!r.ok) { out[b.mod] = r.why; continue; }
+    if (r.note) process.stderr.write(`mods/${b.mod}: ${r.note}\n`);
     if (existsSync(join(stageDir, b.mod))) writeFileSync(join(stageDir, b.mod, b.file), r.base);
     out[b.mod] = "ok";
   }

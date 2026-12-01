@@ -137,13 +137,18 @@ ${row}
   assert.doesNotMatch(rewritten, /let list = agents\(\);/);
   assert.match(rewritten, /\.on_click\(\(\) => this\.open\(a\)\)\.on_mouse_down\("right", \(_e, cx\) => this\.rowMenu\(a, cx\)\)/);
   assert.doesNotMatch(rewritten, /pane\.focus", \{ pane: a\.pane \}/);
-  // A list whose shape changed: no copy, with why (a kept chat would have no row, or a row that can't open it).
-  const noList = agentsBase(shipped(".on_click(() => this.peek(k.address))", "    let list = visibleAgents();"));
-  assert.equal(noList.ok, false);
-  assert.match((noList as { why: string }).why, /let list = agents\(\);/);
-  const noRow = agentsBase(shipped(".on_click(() => this.peek(k.address))", LIST, `    const row = (a) => h_flex().on_click(() => run("agent.focus", { terminal: a.address }));`));
-  assert.equal(noRow.ok, false);
-  assert.match((noRow as { why: string }).why, /pane\.focus/);
+  // A list whose shape changed: copied as it is, with a note (kept chats get no row; sub-agents still open as chats).
+  const noList = agentsBase(shipped(".on_click(() => this.peek(k.address))", "    let list = visibleAgents();")) as { ok: boolean; base: string; note?: string };
+  assert.equal(noList.ok, true);
+  assert.match(noList.note ?? "", /let list = agents\(\);/);
+  assert.match(noList.base, /let list = visibleAgents\(\);/);
+  const noRow = agentsBase(shipped(".on_click(() => this.peek(k.address))", LIST, `    const row = (a) => h_flex().on_click(() => run("agent.focus", { terminal: a.address }));`)) as { ok: boolean; base: string; note?: string };
+  assert.equal(noRow.ok, true);
+  assert.match(noRow.note ?? "", /pane\.focus/);
+  assert.match(noRow.base, /let list = agents\(\);/, "not half rewritten");
+  // Shipped code with a replacement pattern in it is copied as written.
+  const dollars = (agentsBase(shipped(".on_click(() => this.peek(k.address))", LIST + "\n    const price = \"$&$'$$\";")) as { base: string }).base;
+  assert.match(dollars, /const price = "\$&\$'\$\$";/);
   assert.equal(agentsBase(shipped(`.on_click(() => (this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))`)).ok, true, "0.1.14's row");
   const inline = agentsBase(shipped(`.on_click(() => run("terminal.peek", { terminal: k.address }))`));
   assert.equal(inline.ok, false);

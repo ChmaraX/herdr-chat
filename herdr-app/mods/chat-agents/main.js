@@ -31,23 +31,35 @@ export function openChatPeek(addr) {
   return true;
 }
 
-const word = (s) => (typeof s === "string" ? s : s?.state ?? null);
 const STATUS = { working: "working", blocked: "blocked", error: "blocked", done: "done", idle: "idle" };
-const base = (p) => String(p ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || String(p ?? "");
+const statusWord = (status) => (typeof status === "string" ? status : status?.state ?? null);
+const folderName = (path) => String(path ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || String(path ?? "");
 
 /** A kept chat's host as an agents() entry: in its chat's space and tab while they're open (the
  *  labels its chat writes, mods/chat labelKept), else in its space, or under its folder's name. */
-export function keptAgent(t, allSpaces, allPanes, f) {
-  const l = t.labels;
-  const pane = allPanes.find((p) => p.pane === l["herdr-chat.pane"] && p.mod === "chat") ?? null;
-  const space = allSpaces.find((s) => s.id === (pane ? allSpaces.find((x) => x.tabs.some((c) => c.id === pane.tab))?.id : l["herdr-chat.space"])) ?? null;
-  const tab = pane ? space?.tabs.find((c) => c.id === pane.tab) ?? null : null;
+export function keptAgent(t, allSpaces, allPanes, focus) {
+  const labels = t.labels;
+  const pane = allPanes.find((p) => p.pane === labels["herdr-chat.pane"] && p.mod === "chat") ?? null;
+  const spaceOfPane = pane ? allSpaces.find((s) => s.tabs.some((c) => c.id === pane.tab)) ?? null : null;
+  const space = spaceOfPane ?? allSpaces.find((s) => s.id === labels["herdr-chat.space"]) ?? null;
+  const tab = spaceOfPane?.tabs.find((c) => c.id === pane.tab) ?? null;
+  const cwd = t.cwd ?? null;
   return {
-    address: t.address, pane: pane?.pane ?? null, space: space?.id ?? `kept:${t.cwd ?? ""}`, space_name: space?.name ?? base(t.cwd),
-    tab: tab?.id ?? `kept:${t.address}`, tab_index: tab?.index ?? 0, tab_name: tab?.name ?? (t.title || ""),
-    status: STATUS[word(t.status)] ?? "idle", app: t.report?.app ?? t.status?.app ?? null, program: t.program, title: t.title ?? "",
-    seq: 0, pinned: Boolean(l["herdr.pinned"]), focused: Boolean(pane && f?.pane === pane.pane),
-    kept: { chat: l["herdr-chat.chat"], cwd: t.cwd ?? null, space: space?.id ?? null },
+    address: t.address,
+    pane: pane?.pane ?? null,
+    space: space?.id ?? `kept:${cwd ?? ""}`,
+    space_name: space?.name ?? folderName(cwd),
+    tab: tab?.id ?? `kept:${t.address}`,
+    tab_index: tab?.index ?? 0,
+    tab_name: tab?.name ?? (t.title || ""),
+    status: STATUS[statusWord(t.status)] ?? "idle",
+    app: t.report?.app ?? t.status?.app ?? null,
+    program: t.program,
+    title: t.title ?? "",
+    seq: 0,
+    pinned: Boolean(labels["herdr.pinned"]),
+    focused: Boolean(pane && focus?.pane === pane.pane),
+    kept: { chat: labels["herdr-chat.chat"], cwd, space: space?.id ?? null },
   };
 }
 
@@ -97,10 +109,17 @@ export default class ChatAgents extends Agents {
   open(a) {
     if (!a.kept) return run("pane.focus", { pane: a.pane });
     if (a.pane) {
+      this.reopening?.delete(a.kept.chat);
       run("tab.select", { id: a.tab });
       return run("pane.focus", { pane: a.pane });
     }
     const k = a.kept;
+    // A tab this list opened for it whose chat hasn't labeled the host with its pane yet (then a.pane is
+    // set): no second tab on the same host. (panes() has no mod props to find that chat pane by.)
+    this.reopening ??= new Map();
+    const at = this.reopening.get(k.chat);
+    if (at && Date.now() - at < 10000) return;
+    this.reopening.set(k.chat, Date.now());
     run("tab.new", { ...(k.space ? { space: k.space } : {}), name: a.title || "chat", mod: "chat", props: { chat: k.chat, ...(k.cwd ? { cwd: k.cwd } : {}) } });
   }
 

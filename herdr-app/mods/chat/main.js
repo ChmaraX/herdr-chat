@@ -464,7 +464,8 @@ export default class HerdrChat extends View {
   // old one ended (an update, healHost, a crash).
   keepPin() {
     const term = this.conn.hostTerminal();
-    const a = term && agents().find((x) => x.address === term.address);
+    // A kept host isn't in agents() (it has no pane): its pin is its label, as Herdr keeps it.
+    const a = term && (isKept(term) ? { address: term.address, pinned: Boolean(term.labels?.["herdr.pinned"]) } : agents().find((x) => x.address === term.address));
     if (!a) return;
     const p = this.pin;
     if (p && p.terminal !== a.address && p.pinned && !a.pinned) {
