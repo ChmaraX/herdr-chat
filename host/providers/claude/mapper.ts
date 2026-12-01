@@ -88,6 +88,23 @@ export class ClaudeMapper {
   lastResultAt = 0;
   private plans = new ClaudePlans();
 
+  /**
+   * A mapper for a new session in this same process (an in-process /clear): what belongs to the process
+   * (its mode, model, commands, whether it emits session states, the context window, the cost so far) carries
+   * over; what belonged to the old session (sent messages, tools, the open message, the plan) doesn't.
+   */
+  forNewSession(): ClaudeMapper {
+    const m = new ClaudeMapper();
+    m.sessionId = this.sessionId;
+    m.initModel = this.initModel;
+    m.permissionMode = this.permissionMode;
+    m.terminalCommands = this.terminalCommands;
+    m.sawStates = this.sawStates;
+    m.contextWindow = this.contextWindow;
+    m.totalCost = this.totalCost;
+    return m;
+  }
+
   queueEvent(): EventOf<"queue_changed"> {
     const live = [...this.sent.values()].filter((s) => s.queued && !s.echoed && !s.cancelled);
     const steering = live.filter((s) => s.priority !== "later");

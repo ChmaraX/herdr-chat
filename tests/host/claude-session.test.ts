@@ -378,13 +378,15 @@ test("claude: /compact, an image prompt, sessions + switch + new, and the TUI ha
     assert.deepEqual(c.items, []);
     assert.equal(starts(), startsBefore, "/clear runs inside the running CLI: no respawn");
     assert.equal(h.inputs().filter((r) => r.type === "user").at(-1).message.content, "/clear");
-    await new Promise((r) => setTimeout(r, 300));
-    assert.deepEqual(c.items, [], "no 'started a run on its own' after our /clear");
-    assert.ok(!h.statuses.slice(statusesBefore).some((s) => /^working/.test(s)), `our /clear is not a run: ${h.statuses.slice(statusesBefore)}`);
     await c.waitFor((x) => x.state.usage, 3000, "usage after /clear");
     assert.equal(c.state.usage.cost, costBefore, "the chat's cost keeps what the old session spent");
+    // At once, as a user would: the prompt runs and settles on its own (the /clear's hidden run is over).
+    const statusesAtSend = h.statuses.length;
     await c.req("send", { text: "fresh start" });
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: fresh start"), 5000);
+    // Everything the CLI sent for the /clear came before this turn's answer: a run it started would show by now.
+    assert.deepEqual(c.items.map((i: any) => i.kind === "notice" ? `notice: ${i.text}` : i.text), ["fresh start", "ok: fresh start"], "no 'started a run on its own' after our /clear");
+    assert.ok(!h.statuses.slice(statusesBefore, statusesAtSend).some((s) => /^working/.test(s)), `our /clear is not a run: ${h.statuses.slice(statusesBefore)}`);
     await c.waitFor((x) => x.state.usage?.cost > costBefore, 3000, "the cost adds the new session's");
     const { sessions } = await c.req("sessions");
     assert.deepEqual(sessions.map((s: any) => [s.firstMessage, s.path === first]).sort(), [["What colour is this?", true], ["fresh start", false]]);

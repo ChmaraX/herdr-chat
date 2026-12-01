@@ -90,7 +90,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   private interruptTimer: NodeJS.Timeout | null = null;
   private compactWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
   // An in-process /clear in flight: `init` carries the new session id, the `local_command: "clear"` result ends it.
-  private clearWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
+  private clearWaiter: { from: string | null; resolve: () => void; reject: (e: Error) => void } | null = null;
 
   constructor(opts: AdapterOptions) {
     // `-- --model haiku` on the host's command line: the starting model, which /model can change later.
@@ -292,6 +292,18 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.asks.clear();
   }
 
+  /**
+   * The cost of the session /clear ended. The CLI's `total_cost_usd` is per process; if /clear starts it again
+   * (its result's total is below the old one), what the old session cost goes into costBase. A result without a
+   * total is taken as a reset too, as the TUI's /clear starts its cost again.
+   */
+  private bankClearedCost(rec: Rec): void {
+    const total = typeof rec.total_cost_usd === "number" ? rec.total_cost_usd : 0;
+    if (total >= this.mapper.totalCost) return;
+    this.costBase += this.mapper.totalCost;
+    this.mapper.totalCost = 0;
+  }
+
   /** Stall watchdog: a run with no record for a while (and nothing for the user to answer) gets a warning. */
   private startWatchdog(): void {
     if (this.watchdog) clearInterval(this.watchdog);
@@ -337,20 +349,21 @@ export class ClaudeAdapter implements ProviderAdapter {
         this.onSystem(rec);
         break;
       case "result":
-        // The CLI's total only grows within a process, unless something (a /clear) restarts it: bank what it had.
-        if (typeof rec.total_cost_usd === "number" && rec.total_cost_usd < this.mapper.totalCost) {
-          this.costBase += this.mapper.totalCost;
-          this.mapper.totalCost = 0;
-        }
+        if (this.clearWaiter) this.bankClearedCost(rec);
         break;
     }
     const before = this.mapper.running;
     for (const ev of this.mapper.map(rec)) this.forward(ev);
-    if (rec.type === "result" && rec.local_command === "clear" && this.clearWaiter) {
+    // The result after our /clear ends it (nothing else is in flight: newSession only clears an idle CLI).
+    if (rec.type === "result" && this.clearWaiter) {
       const w = this.clearWaiter;
       this.clearWaiter = null;
       this.mapper.clearOwn = false;
-      w.resolve();
+      // The hidden run ends here, so a prompt sent right after gets its own run start and settle.
+      for (const ev of this.mapper.settle()) this.forward(ev);
+      // No init with a new id: the CLI didn't start a new session in process (or said so in a way we don't know).
+      if (this.mapper.sessionId === w.from) w.reject(new Error("Claude Code kept the old session on /clear"));
+      else w.resolve();
     }
     if (before && !this.mapper.running && this.interruptTimer) {
       clearTimeout(this.interruptTimer);
@@ -728,14 +741,17 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   /**
    * /clear inside the running CLI, as its TUI does: no process stop (up to 2.5 s) and no
-   * respawn (about 1 s). A CLI that doesn't answer in time, or has stopped, is restarted instead.
+   * respawn (about 1 s). A restart instead when the CLI has stopped, is still in a run (an interrupted turn's
+   * tail would land in the new session), doesn't finish in time, or keeps the old session.
    */
   async newSession(): Promise<void> {
     const p = this.proc;
-    if (!p || p.exited) return this.restart(null);
+    if (!p || p.exited || this.mapper.running) return this.restart(null);
     try {
       await this.clearInProcess(p);
-    } catch {
+    } catch (e) {
+      // The agent stopped meanwhile (the chat stopped it, or it exited): that is the chat's to handle, not a restart.
+      if (this.proc !== p) throw e;
       await this.restart(null);
     }
   }
@@ -744,25 +760,17 @@ export class ClaudeAdapter implements ProviderAdapter {
     // What the old session left behind goes, as a restart would drop it; the process's settings stay.
     this.endSessionState();
     this.forked = null;
-    const old = this.mapper;
-    const m = new ClaudeMapper();
-    m.permissionMode = old.permissionMode;
-    m.initModel = old.initModel;
-    m.terminalCommands = old.terminalCommands;
-    m.sawStates = old.sawStates;
-    m.sessionId = old.sessionId;
-    m.contextWindow = old.contextWindow;
-    // The process's cost so far: onRecord banks it if the CLI's total starts again after the /clear.
-    m.totalCost = old.totalCost;
+    const from = this.sessionId;
+    this.mapper = this.mapper.forNewSession();
     // Our /clear is a new session, not a run: no "started a run on its own", no "finished".
-    m.clearOwn = true;
-    this.mapper = m;
+    this.mapper.clearOwn = true;
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.clearWaiter === w) this.clearWaiter = null;
         reject(new Error("Claude Code did not finish /clear"));
       }, CLEAR_MS());
       const w = {
+        from,
         resolve: () => (clearTimeout(timer), resolve()),
         reject: (e: Error) => (clearTimeout(timer), reject(e)),
       };
@@ -798,8 +806,12 @@ export class ClaudeAdapter implements ProviderAdapter {
     const from = this.file && existsSync(this.file) ? this.file : null;
     const p = from ? forkPoints(from).find((x) => x.id === point) : undefined;
     if (!from || !p || !this.sessionId) throw new Error("That message isn't in this session any more");
-    if (p.at) this.forked = { from: this.sessionId, fromFile: from, at: p.at, file: sessionPath(this.opts.cwd, randomUUID()) };
-    await this.restart(p.at ? this.forked!.file : null);
+    if (!p.at) {
+      await this.newSession();
+      return { text: p.text };
+    }
+    this.forked = { from: this.sessionId, fromFile: from, at: p.at, file: sessionPath(this.opts.cwd, randomUUID()) };
+    await this.restart(this.forked.file);
     return { text: p.text };
   }
 }
