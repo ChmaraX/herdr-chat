@@ -65,7 +65,7 @@ These are refined after the Claude and Codex research.
 |---|---|---|---|---|
 | `steer`, `followUp` | yes | yes | yes | no (the host holds mid-run messages) / yes |
 | `thinkingLevels` | off…xhigh | the model's efforts | the model's efforts | the model's thought levels |
-| `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan |
+| `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto (+ Bypass when the user's settings default to it) | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan |
 | `extensionUi` (statuses, widgets) | yes | no | no | no |
 | `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | no / no |
 | `rename`, `fork` | yes | yes | yes | no |
