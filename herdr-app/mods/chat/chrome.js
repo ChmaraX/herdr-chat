@@ -241,44 +241,49 @@ export function queueChips(v, s, t) {
   return v_flex().w_full().gap(6).children([steer, follow].filter(Boolean));
 }
 
-// What the agent left running in the background (protocol v3.12, state.background):
+// What the agent left running in the background (protocol v3.11, state.background):
 // a Bash with run_in_background, a Monitor, a background subagent. A chip in the
 // line under the composer, left of the branch, so a chat whose run is over still
 // says its agent has work going without taking room from the timeline: one task as
 // "◌ Bash  what it does  1m 05s", several as "◌ 3 running in the background  4m 10s"
 // (the oldest one's clock). A click lists each above it (backgroundPopover).
-// Redrawn once a second while any runs (main.js tick).
+// Redrawn once a second while any runs (main.js tick). It shrinks with the line
+// (its text truncates); in a narrow column (xs, sm) it is the spinner and the
+// clock alone, the text in its tooltip.
 export function backgroundChip(v, t, { width }) {
   const list = v.store.state.background ?? [];
   if (!list.length) return null;
   const now = Date.now();
   const one = list.length === 1 ? list[0] : null;
   const oldest = Math.min(...list.map((b) => b.startedAt));
-  const chip = h_flex().id("background").flex_none().max_w(Math.max(120, Math.round(width * 0.5))).min_w(0).h(16).px(4).gap(6)
+  const narrow = ["xs", "sm"].includes(footerTier(width));
+  const what = one ? `${one.kind}: ${one.label}` : `${list.length} running in the background`;
+  const chip = h_flex().id("background").max_w(Math.round(width * 0.5)).min_w(0).h(16).px(4).gap(6)
     .items_center().rounded(4).text_size(11).cursor_pointer()
     .when(Boolean(v.backgroundOpen), (e) => e.bg(t.hover)).hover((st) => st.bg(t.hover))
-    .tooltip(v.backgroundOpen ? "Hide the list" : "What runs in the background")
+    .tooltip(v.backgroundOpen ? "Hide the list" : narrow ? what : "What runs in the background")
     .child(spinner(10))
-    .children(one
+    .children(narrow ? [] : one
       ? [div().flex_none().text_color(t.dim).child(one.kind), div().min_w(0).truncate().text_color(t.muted).child(one.label)]
-      : [div().min_w(0).truncate().text_color(t.muted).child(`${list.length} running in the background`)])
+      : [div().min_w(0).truncate().text_color(t.muted).child(what)])
     .child(div().flex_none().text_color(t.dim).child(elapsed(now - oldest)));
   return Popover.new("background-list").anchor("bottom_right").open(Boolean(v.backgroundOpen))
     .on_open_change((open, cx) => v.setBackgroundOpen(open, cx))
     .trigger(chip)
-    .content(backgroundPopover(list, now, t));
+    .content(backgroundPopover(list, now, t, width));
 }
 
 // Every background task: what runs it, what it does (whole), and for how long.
-function backgroundPopover(list, now, t) {
-  return surface(t).w(380).max_h(360)
+// As wide as the column allows (380 at most); a long list scrolls.
+function backgroundPopover(list, now, t, width) {
+  return surface(t).w(Math.max(160, Math.min(380, width - 16)))
     .child(div().px(8).pt(4).pb(2).text_size(11).text_color(t.dim).child("Running in the background"))
-    .children(list.map((b) => h_flex().id(`background-${b.id}`).min_h(30).px(8).py(4).gap(10).items_start().rounded(7)
+    .child(v_flex().id("background-rows").max_h(330).overflow_y_scroll().gap(1).children(list.map((b) => h_flex().id(`background-${b.id}`).min_h(30).px(8).py(4).gap(10).items_start().rounded(7)
       .child(div().mt(2).child(spinner(11)))
       .child(v_flex().flex_1().min_w(0).gap(1)
         .child(div().text_size(11).text_color(t.dim).child(b.kind))
         .child(div().text_size(12).text_color(t.foreground).child(b.label)))
-      .child(div().flex_none().mt(1).text_size(11).text_color(t.dim).child(elapsed(now - b.startedAt)))));
+      .child(div().flex_none().mt(1).text_size(11).text_color(t.dim).child(elapsed(now - b.startedAt))))));
 }
 
 // The plan strip, right above the composer: "2/5", a progress bar and the
