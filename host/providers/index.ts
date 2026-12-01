@@ -2,11 +2,14 @@
 import { PiAdapter } from "./pi/adapter.ts";
 import { ClaudeAdapter } from "./claude/adapter.ts";
 import { CodexAdapter } from "./codex/adapter.ts";
-import { AgyAdapter } from "./agy/adapter.ts";
+import { AcpAdapter } from "./acp/adapter.ts";
+import { AGY_PROFILE } from "./agy/profile.ts";
+import { OMP_PROFILE } from "./omp/profile.ts";
 import { piTuiSession } from "./pi/tui.ts";
 import { claudeTuiSession } from "./claude/tui.ts";
 import { codexTuiSession } from "./codex/tui.ts";
 import { agyTuiSession } from "./agy/tui.ts";
+import { ompTuiSession } from "./omp/tui.ts";
 import type { ProviderAdapter, AdapterOptions } from "./types.ts";
 import { processTable } from "../process.ts";
 import { tuiProcess, type TerminalView, type TuiFound, type TuiQuery, type TuiSession } from "./tui.ts";
@@ -28,7 +31,8 @@ export const PROVIDERS: Record<string, Factory> = {
   pi: { command: "pi", label: "Pi", create: (o) => new PiAdapter(o), tuiSession: piTuiSession },
   claude: { command: "claude", label: "Claude Code", create: (o) => new ClaudeAdapter(o), tuiSession: claudeTuiSession },
   codex: { command: "codex", label: "Codex", create: (o) => new CodexAdapter(o), tuiSession: codexTuiSession },
-  agy: { command: "agy", label: "Antigravity", herdrApp: "antigravity", create: (o) => new AgyAdapter(o), tuiSession: agyTuiSession },
+  agy: { command: "agy", label: "Antigravity", herdrApp: "antigravity", create: (o) => new AcpAdapter(o, AGY_PROFILE), tuiSession: agyTuiSession },
+  omp: { command: "omp", label: "omp", create: (o) => new AcpAdapter(o, OMP_PROFILE), tuiSession: ompTuiSession },
 };
 
 export function tuiSession(provider: string, q: TuiQuery): TuiSession {
