@@ -367,8 +367,9 @@ test("claude: /compact, an image prompt, sessions + switch + new, and the TUI ha
     await c.req("resume");
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "Red."), 5000, "back from the TUI");
 
-    const starts = () => h.inputs().filter((r) => r._start).length;
+    const starts = () => h.inputs().filter((r) => r.type === "_start").length;
     const startsBefore = starts();
+    assert.ok(startsBefore > 0);
     await c.waitFor((x) => x.state.usage?.cost > 0, 3000, "cost before /clear");
     const costBefore = c.state.usage.cost;
     const statusesBefore = h.statuses.length;
@@ -404,7 +405,7 @@ test("claude: a /clear the CLI never finishes falls back to a restart on a new s
     await c.req("send", { text: "before" });
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: before"), 5000);
     const first = c.state.sessionFile;
-    const starts = () => h.inputs().filter((r) => r._start).length;
+    const starts = () => h.inputs().filter((r) => r.type === "_start").length;
     const startsBefore = starts();
     await c.req("new_session");
     await c.waitFor((x) => idle(x) && x.state.sessionFile !== first, 5000, "a new session after the fallback");
