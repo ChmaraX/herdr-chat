@@ -5,8 +5,11 @@
 //   "run ..."   an exec (exit 0), then text
 //   "refs"      cites files as <ref_file/> and <ref_snippet/> tags, one split across two chunks
 //   "slow ..."  thinks, then waits for session/cancel
+//   "late ..."  ignores session/cancel and answers after 800 ms (a reply that comes after /new)
+//   "crash ..." thinks, then exits mid-turn (code 3)
 //   anything else: a text reply "Echo: <prompt>"
 // FAKE_DEVIN_LOG: every message the host sent, as JSONL.
+// FAKE_DEVIN_NO_CONFIG_OPTION=1: no session/set_config_option (-32601), as an older devin: session/set_model instead.
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -55,6 +58,16 @@ async function runPrompt(id, text) {
     update(id, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Taking my time." } });
     for (let i = 0; i < 200 && !cancelled(); i++) await sleep(25);
     return { stopReason: cancelled() ? "cancelled" : "end_turn" };
+  }
+  if (/^late/.test(text)) {
+    await sleep(800);
+    return { stopReason: "end_turn" };
+  }
+  if (/^crash/.test(text)) {
+    update(id, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "About to fall over." } });
+    await sleep(600);
+    process.stderr.write("fake-devin: crashing mid-turn\n");
+    process.exit(3);
   }
   if (/^refs/.test(text)) {
     for (const t of ["See <ref_file file=\"/a b/review.md\" /> and <ref_sni", "ppet file=\"/x/y.py\" lines=\"3-9\" />, then <ref_file file=\"/z"]) await reply(t);
@@ -111,8 +124,11 @@ async function handle(m) {
     case "session/cancel":
       cancel = true;
       return;
-    case "session/set_mode":
     case "session/set_config_option":
+      if (process.env.FAKE_DEVIN_NO_CONFIG_OPTION) return send({ id: m.id, error: { code: -32601, message: "Method not found" } });
+      return send({ id: m.id, result: {} });
+    case "session/set_mode":
+    case "session/set_model":
       return send({ id: m.id, result: {} });
     default:
       if (m.id !== undefined) send({ id: m.id, error: { code: -32601, message: `unknown method ${m.method}` } });

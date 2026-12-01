@@ -2,13 +2,13 @@
 // one process per chat. ACP sessions are sessions, `session/prompt` is a run
 // (it replies when the run ends), `session/update` notifications are the events
 // (mapped by map.ts, live and in history alike). This file owns the run
-// lifecycle, the follow-up queue (Devin has no steer), permission asks,
-// settings (model, mode) and sessions.
+// lifecycle (one prompt at a time: Devin has no steer, so the core holds what is
+// sent mid-run), permission asks, settings (model, mode) and sessions.
 //
 // What ACP doesn't give: steering a running turn, fork, separate thinking
 // levels, cost. `tui` is a plain `devin --resume <id>` hand-off.
 import { basename } from "node:path";
-import { AcpProcess, AcpRpcError } from "./rpc.ts";
+import { DevinProcess, DevinRpcError } from "./rpc.ts";
 import type { RequestId } from "./rpc.ts";
 import { DevinMapper, modelInfoOf } from "./map.ts";
 import { DEVIN_TOOLS } from "./tools.ts";
@@ -45,8 +45,8 @@ export class DevinAdapter implements ProviderAdapter {
     extensionUi: false, compact: false, compactInstructions: false, rename: false, fork: false, images: false, cost: false, tui: true,
   };
   private opts: AdapterOptions;
-  private proc: AcpProcess | null = null;
-  private dying: AcpProcess | null = null;
+  private proc: DevinProcess | null = null;
+  private dying: DevinProcess | null = null;
   private host: AdapterHost | null = null;
   private mapper: DevinMapper;
 
@@ -64,7 +64,8 @@ export class DevinAdapter implements ProviderAdapter {
   // ---- run state
   private runOpen = false;
   private aborting = false;
-  private followUps: { id: string; text: string; images: ImageBlock[] }[] = [];
+  /** Bumped when a run is dropped (/new, /resume, exit): a late session/prompt reply of it settles nothing. */
+  private promptGen = 0;
   private asks = new Map<string, OpenAsk>();
 
   constructor(opts: AdapterOptions) {
@@ -80,7 +81,7 @@ export class DevinAdapter implements ProviderAdapter {
     this.host?.emit(ev);
   }
 
-  private require(): AcpProcess {
+  private require(): DevinProcess {
     if (!this.proc || this.proc.exited) throw new AgentError("Devin is not running. Use /reload to restart it.");
     return this.proc;
   }
@@ -102,7 +103,7 @@ export class DevinAdapter implements ProviderAdapter {
     this.asks.clear();
     const args = [...this.opts.args, "acp"];
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
-    const proc = new AcpProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env: agentEnv() });
+    const proc = new DevinProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env: agentEnv() });
     this.proc = proc;
     proc.onNotification = (m, p) => this.proc === proc && this.onNotification(m, p);
     proc.onServerRequest = (id, m, p) => this.proc === proc && this.onServerRequest(id, m, p);
@@ -215,10 +216,19 @@ export class DevinAdapter implements ProviderAdapter {
     (this.proc ?? this.dying)?.killNow();
   }
 
+  /** /new or /resume while a run is open: that run ends here, aborted (its late reply settles nothing). */
+  private dropRun(): void {
+    if (this.runOpen) {
+      for (const ev of this.mapper.settle("cancelled", undefined)) this.emit(ev);
+      this.emit({ type: "run_settled", aborted: true });
+    }
+    this.resetRun();
+  }
+
   private resetRun(): void {
     this.runOpen = false;
     this.aborting = false;
-    this.followUps = [];
+    this.promptGen++;
     this.mapper.reset();
   }
 
@@ -229,10 +239,7 @@ export class DevinAdapter implements ProviderAdapter {
     const sid = str(p.sessionId);
     if (sid && this.session && sid !== this.session) return;
     const u: Rec = p.update ?? {};
-    if (this.replay) {
-      this.replayEvents.push(...this.replay.update(u));
-      return;
-    }
+    // Commands and settings hold during a session/load replay too: they are the session's, not its history.
     switch (u.sessionUpdate) {
       case "available_commands_update":
         this.commandList = (Array.isArray(u.availableCommands) ? u.availableCommands : []).map((c: Rec) => ({
@@ -242,6 +249,10 @@ export class DevinAdapter implements ProviderAdapter {
       case "config_option_update":
         this.applyConfig(Array.isArray(u.configOptions) ? u.configOptions : []);
         return;
+    }
+    if (this.replay) {
+      this.replayEvents.push(...this.replay.update(u));
+      return;
     }
     for (const ev of this.mapper.update(u)) this.emit(ev);
     if (u.sessionUpdate === "usage_update" && this.currentModel) this.applyConfig([{ id: "model", options: this.modelOptions, currentValue: this.currentModel }]);
@@ -292,12 +303,8 @@ export class DevinAdapter implements ProviderAdapter {
 
   async prompt(p: { id: string; text: string; images: ImageBlock[]; mode: PromptMode; busy: boolean }): Promise<{ disposition: Disposition }> {
     this.require();
-    if (p.busy || this.runOpen) {
-      // No steer in ACP: a message mid-run waits for the run to end.
-      this.followUps.push({ id: p.id, text: p.text, images: p.images });
-      this.emitQueue();
-      return { disposition: "queued" };
-    }
+    // One prompt at a time: capabilities.steer is false, so the host holds what is sent mid-run.
+    if (this.runOpen) throw new AgentError("Devin is still working: send it after this run, or press Esc to stop.");
     this.sendTurn(p.text, p.images, p.id);
     return { disposition: "started" };
   }
@@ -312,6 +319,7 @@ export class DevinAdapter implements ProviderAdapter {
     const session = this.requireSession();
     this.runOpen = true;
     this.aborting = false;
+    const gen = this.promptGen;
     this.emit({ type: "run_started" });
     this.emit({ type: "user_message", text, images: images.length, clientId });
     if (this.fresh) {
@@ -319,50 +327,28 @@ export class DevinAdapter implements ProviderAdapter {
       this.emit({ type: "session", file: session });
     }
     proc.request("session/prompt", { sessionId: session, prompt: this.buildPrompt(text, images) }, 0)
-      .then((r) => this.onTurnDone(str(r?.stopReason), undefined), (e) => this.onTurnDone(undefined, e))
+      .then((r) => this.onTurnDone(proc, gen, str(r?.stopReason), undefined), (e) => {
+        if (e instanceof DevinRpcError && e.agentExited) return; // reported as `exited`: no run to settle
+        this.onTurnDone(proc, gen, undefined, e);
+      })
       .catch((e) => this.host?.log(`turn end failed: ${errText(e)}`));
   }
 
-  private onTurnDone(stopReason: string | undefined, err: unknown): void {
+  /** The run's prompt answered (or failed). A reply of a run dropped since (another process, /new, /resume) settles nothing. */
+  private onTurnDone(proc: DevinProcess, gen: number, stopReason: string | undefined, err: unknown): void {
+    if (this.proc !== proc || gen !== this.promptGen) return;
     const aborted = stopReason === "cancelled" || this.aborting;
     const error = err ? errText(err) : stopReason === "refusal" ? "Devin refused this request" : undefined;
     for (const ev of this.mapper.settle(aborted ? "cancelled" : stopReason, error)) this.emit(ev);
-    if (error && !(err instanceof AcpRpcError && err.agentExited)) this.emit({ type: "notice", level: "error", source: "host", text: `Devin: ${error}` });
+    if (error) this.emit({ type: "notice", level: "error", source: "host", text: `Devin: ${error}` });
     this.aborting = false;
-    const next = aborted ? undefined : this.followUps.shift();
-    if (next) {
-      this.emitQueue();
-      this.sendTurn(next.text, next.images, next.id);
-      return;
-    }
     this.runOpen = false;
     this.emit({ type: "run_settled", aborted });
   }
 
-  private emitQueue(): void {
-    this.emit({
-      type: "queue_changed", steering: [], followUp: this.followUps.map((f) => f.text),
-      steeringIds: [], followUpIds: this.followUps.map((f) => f.id),
-    });
-  }
-
+  /** Nothing to drop: the host holds every message sent mid-run (capabilities.steer is false). */
   async clearQueue(): Promise<string[]> {
-    const out = this.followUps.map((f) => f.text);
-    this.followUps = [];
-    if (out.length) this.emitQueue();
-    return out;
-  }
-
-  canRemoveQueued(id: string): boolean {
-    return this.followUps.some((f) => f.id === id);
-  }
-
-  async removeQueued(id: string): Promise<boolean> {
-    const i = this.followUps.findIndex((f) => f.id === id);
-    if (i < 0) return false;
-    this.followUps.splice(i, 1);
-    this.emitQueue();
-    return true;
+    return [];
   }
 
   abort(): void {
@@ -428,7 +414,7 @@ export class DevinAdapter implements ProviderAdapter {
     try {
       await proc.request("session/set_config_option", { sessionId, configId: "model", value: id }, 30_000);
     } catch (e) {
-      if (!(e instanceof AcpRpcError) || e.code !== -32601) throw e;
+      if (!(e instanceof DevinRpcError) || e.code !== -32601) throw e;
       await proc.request("session/set_model", { sessionId, modelId: id }, 30_000);
     }
     this.currentModel = id;
@@ -446,7 +432,7 @@ export class DevinAdapter implements ProviderAdapter {
     try {
       await proc.request("session/set_mode", { sessionId, modeId: mode }, 30_000);
     } catch (e) {
-      if (!(e instanceof AcpRpcError) || e.code !== -32601) throw e;
+      if (!(e instanceof DevinRpcError) || e.code !== -32601) throw e;
       await proc.request("session/set_config_option", { sessionId, configId: "mode", value: mode }, 30_000);
     }
     this.emit({ type: "permission_mode", mode });
@@ -458,7 +444,7 @@ export class DevinAdapter implements ProviderAdapter {
 
   async newSession(): Promise<void> {
     const proc = this.require();
-    this.resetRun();
+    this.dropRun();
     const r = await proc.request("session/new", { cwd: this.opts.cwd, mcpServers: [] }, 60_000);
     this.applySession(str(r?.sessionId) ?? "", r, false);
   }
@@ -466,15 +452,19 @@ export class DevinAdapter implements ProviderAdapter {
   async switchSession(ref: string): Promise<void> {
     const path = sessionIdOf(ref);
     const proc = this.require();
-    this.resetRun();
+    this.dropRun();
     this.replay = new DevinMapper({ history: true, model: () => this.modelRef() });
     this.replayEvents = [];
+    // The replay's updates name the session being loaded: let them through, and go back if it never opens.
+    const before = this.session;
     this.session = path;
     try {
       const r = await proc.request("session/load", { sessionId: path, cwd: this.opts.cwd, mcpServers: [] }, 120_000);
       this.replayEvents.push(...this.replay.settle(undefined));
       this.applySession(path, r, true);
     } catch (e) {
+      this.session = before;
+      this.replayEvents = [];
       if (/already open in another process/i.test(errText(e))) throw new AgentError("That Devin session is open in another Devin process. Close it there first.", false, true);
       throw e;
     } finally {

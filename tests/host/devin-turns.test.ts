@@ -83,6 +83,10 @@ test("devin: model and mode come from the agent's config options, and /resume li
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);
+    assert.equal(c.state.model?.id, "fake-fast");
+    await c.req("set_model", { model: "devin/fake-slow" });
+    await c.waitFor((x: any) => x.state.model?.id === "fake-slow", 3000, "model fake-slow");
+    assert.deepEqual(h.requests("session/set_config_option").map((m) => [m.params.configId, m.params.value]), [["model", "fake-slow"]]);
     assert.equal(c.state.permissionMode, "accept-edits");
     assert.deepEqual(c.state.capabilities.permissionModes.map((m: any) => m.id), ["accept-edits", "ask", "plan", "bypass"]);
     await c.req("send", { text: "hello there" });
@@ -92,6 +96,61 @@ test("devin: model and mode come from the agent's config options, and /resume li
     assert.equal(h.requests("session/set_mode").length, 1);
     const r = await c.req("sessions", { scope: "cwd" });
     assert.ok(JSON.stringify(r).includes("hello there"), "the session is listed by its title");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("devin: a devin without session/set_config_option (-32601) gets the model by session/set_model", async () => {
+  const h = await devinHost({ name: "dv-set-model", noConfigOption: true });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("set_model", { model: "devin/fake-slow" });
+    await c.waitFor((x: any) => x.state.model?.id === "fake-slow", 3000, "model fake-slow");
+    assert.deepEqual(h.requests("session/set_model").map((m) => m.params.modelId), ["fake-slow"]);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("devin: devin exits mid-turn: the run closes with the exit, a held message comes back, the next send restarts it", async () => {
+  const h = await devinHost({ name: "dv-crash" });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "crash now" });
+    await c.waitFor((x: any) => x.state.phase === "working", 3000, "working");
+    assert.equal((await c.req("send", { text: "held one" })).disposition, "queued");
+    await c.waitFor((x: any) => x.state.phase === "exited", 8000, "exited");
+    assert.match(c.state.error ?? "", /crashing mid-turn|exited/);
+    assert.ok(c.items.every((i: any) => !i.streaming), "nothing left streaming");
+    await c.waitFor((x: any) => /held one/.test(x.state.editorText ?? ""), 3000, "the held message back in the composer");
+    assert.equal(h.requests("session/prompt").length, 1, "the held message was not sent to the dead agent");
+    const r = await c.req("send", { text: "back again" });
+    assert.ok(["started", "pending"].includes(r.disposition));
+    await c.waitFor(answered(/Echo: back again/), 10_000, "answered after the restart");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("devin: /new during a run: the old run's late reply doesn't settle the next run", async () => {
+  const h = await devinHost({ name: "dv-new-mid-run" });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "late reply" });
+    await c.waitFor((x: any) => x.state.phase === "working", 3000, "working");
+    await c.req("new_session");
+    await c.waitFor(idle, 3000, "idle on the new session");
+    await c.req("send", { text: "slow next" });
+    await c.waitFor((x: any) => x.state.phase === "working", 3000, "the next run works");
+    // The first run's reply comes 800 ms after it started: well before this.
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(c.state.phase, "working", "the next run is still working");
+    await c.req("abort");
+    await c.waitFor(idle, 5000, "idle after abort");
   } finally {
     await h.stop();
   }
