@@ -88,7 +88,7 @@ the row under the parent is.
 ## Continue as chat
 
 `chat-menu` offers **Continue as chat** on an agent's TUI (Herdr reports the
-agent: Pi, Claude Code or Codex) that is idle or done. `new-chat`
+agent: Pi, Claude Code, Codex or Antigravity) that is idle or done. `new-chat`
 asks the host for the TUI's process and the session it has open,
 `herdr-chat-host tui-session --provider <agent> --terminal <hc get json>`.
 The process (`host/providers/tui.ts` `tuiProcess`) is the foreground when
@@ -112,6 +112,12 @@ finds the session its own way (`host/providers/<agent>/tui.ts`):
   the newest rollout in its folder written since it started (a TUI on the
   shared daemon leaves the file to the daemon); the model and effort are the
   last `turn_context`'s.
+- **Antigravity:** the conversation database the TUI's process tree has open
+  (`~/.gemini/antigravity-cli/conversations/<id>.db`, or its SQLite `-wal`,
+  `-shm` or `-journal` file). No guess from the newest one: its folder is
+  inside agy's database, so a guess could take another TUI's conversation.
+  None open (no message yet) or two open: it says why. Windows lists no open
+  files, so there the menu shows the item disabled ("Not on Windows").
 
 Then:
 
