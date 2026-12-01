@@ -4,28 +4,27 @@
 // a paste, or a space after punctuation changes nothing. It follows PLATFORM.periodOnDoubleSpace.
 
 import { PLATFORM } from "./platform.js";
+import { editEnd } from "./util.js";
 
-// Until the setting is read (once per app): macOS's default.
+// Until the setting is read (platform.js reads it once per app): macOS's default.
 let enabled = PLATFORM.mac;
-let reading = null;
 
-const word = (c) => c != null && /[\p{L}\p{N}]/u.test(c);
-
-// Reads the setting, once per app: the chat's composer calls it first, at its start.
-function read(cx) {
-  if (reading || !cx) return;
-  reading = true;
-  cx.spawn(async () => { enabled = await PLATFORM.periodOnDoubleSpace(); });
-}
+// Whether `value` ends in a word (a letter or a digit) at `end`: by code point, so an astral
+// letter counts, and a combining mark (Hindi, Thai, Arabic harakat, a decomposed accent) ends one.
+const wordAt = (value, end) => end > 0 && /[\p{L}\p{N}\p{M}]$/u.test(value.slice(Math.max(0, end - 2), end));
 
 // One per text field (a gpui-base InputState or TextareaState). `cx` may be null (a field made
-// outside a context, as the dialogs' are): the composer has started the read by then.
+// outside a context, as the dialogs' are): the composer, made first, has asked by then.
 export class DoubleSpacePeriod {
   constructor(cx, field) {
     this.field = field;
     this.spaceAt = null; // where a space typed after a word left the cursor, for a second one
     this.last = field.value?.() ?? "";
-    read(cx);
+    cx?.spawn(async () => {
+      try {
+        enabled = await PLATFORM.periodOnDoubleSpace();
+      } catch {} // unreadable: the default stays
+    });
   }
 
   // After the field's text went from `before` to `value`, the cursor at `at` (the edit's end).
@@ -37,14 +36,14 @@ export class DoubleSpacePeriod {
       this.spaceAt = null;
       return null;
     }
-    if (this.spaceAt === at - 1 && value[at - 2] === " " && isWord && word(value[at - 3])) {
+    if (this.spaceAt === at - 1 && value[at - 2] === " " && isWord && wordAt(value, at - 2)) {
       this.spaceAt = null;
       this.field.set_selected_range({ start: at - 2, end: at - 1 });
       this.field.replace(".");
       this.field.set_selected_range({ start: at, end: at });
       return this.field.value();
     }
-    this.spaceAt = word(value[at - 2]) ? at : null;
+    this.spaceAt = wordAt(value, at - 1) ? at : null;
     return null;
   }
 
@@ -55,13 +54,4 @@ export class DoubleSpacePeriod {
     const value = this.field.value();
     this.last = this.typed(before, value, editEnd(before, value)) ?? value;
   }
-}
-
-// Where an edit from `a` to `b` ends in `b`: after what was typed or pasted.
-export function editEnd(a, b) {
-  let p = 0;
-  while (p < a.length && p < b.length && a[p] === b[p]) p++;
-  let s = 0;
-  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
-  return b.length - s;
 }

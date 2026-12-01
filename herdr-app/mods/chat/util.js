@@ -167,6 +167,15 @@ export function absTime(ts) {
 
 export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+// Where an edit from `a` to `b` ends in `b`: after what was typed or pasted.
+export function editEnd(a, b) {
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  return b.length - s;
+}
+
 // Paths with either separator (Windows writes \, and C:/… works there too) compared as /-paths;
 // with a drive letter, case aside, as Windows does.
 const slashed = (p) => String(p ?? "").replace(/\\/g, "/");

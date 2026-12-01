@@ -3,9 +3,8 @@
 // desktop, and Ctrl+C and the other Ctrl editing keys are a text field's.
 
 import os from "os";
-import { exec, readTextFile } from "herdr";
+import { appHome, exec, readTextFile } from "herdr";
 import { firstKeystroke } from "./chord.js";
-import { stateDir } from "./connection.js";
 
 // The app's runtime says "macos" (not Node's "darwin").
 const mac = os.platform() === "macos";
@@ -19,10 +18,10 @@ const fieldKeys = new Set(mac ? [] : FIELD_KEYS);
 
 // macOS's "Add period with double-space" (System Settings → Keyboard → Text Input): on unless the
 // person turned it off, off elsewhere. The file debug/period-on-double-space turns it on anywhere
-// (the Linux test box). Read once per app.
+// (the Linux test box; it is connection.js's stateDir, not imported: this module stays a leaf). Read once per app.
 let periodSetting = null;
 async function readPeriodSetting() {
-  if ((await readTextFile(`${stateDir()}/debug/period-on-double-space`).catch(() => null)) !== null) return true;
+  if ((await readTextFile(`${appHome()}/data/herdr-chat/debug/period-on-double-space`).catch(() => null)) !== null) return true;
   if (!mac) return false;
   try {
     const r = await exec("defaults", ["read", "-g", "NSAutomaticPeriodSubstitutionEnabled"]);
