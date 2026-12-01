@@ -10,6 +10,7 @@ import { SPACE } from "./space.js";
 import { commandLine, toolIcon, toolTitle } from "./cards.js";
 import { diffView } from "./rich.js";
 import { QuestionsForm } from "./questions.js";
+import { DoubleSpacePeriod } from "./period.js";
 
 export class DialogCard {
   constructor(onChange, focusComposer) {
@@ -45,7 +46,11 @@ export class DialogCard {
       this.field = TextareaState.new({ placeholder: dialog.placeholder ?? "", value: dialog.prefill ?? "" });
       this.field.set_auto_grow(3, 12);
     }
-    this.field?.on?.("change", (_e, cx) => this.onChange?.(cx));
+    const period = this.field ? new DoubleSpacePeriod(null, this.field) : null;
+    this.field?.on?.("change", (_e, cx) => {
+      period.changed();
+      this.onChange?.(cx);
+    });
     this.textDialog = dialog?.method === "input" || dialog?.method === "editor";
     if (this.textDialog) this.field.focus();
     else if (hadKeyboard) this.focusComposer();

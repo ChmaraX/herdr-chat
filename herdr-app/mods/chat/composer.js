@@ -20,7 +20,7 @@ import { alpha, baseName, fileChip, icon, thumbnail } from "./util.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
 import { PLATFORM } from "./platform.js";
-import { exec } from "herdr";
+import { DoubleSpacePeriod, editEnd } from "./period.js";
 
 const CONTEXTS = ["HerdrChatMenu", "HerdrChatEmpty", "HerdrChatComposer", "HerdrChatAsk", "HerdrChatQuestions"];
 const CARDS = ["HerdrChatAsk", "HerdrChatQuestions"];
@@ -89,16 +89,7 @@ export class Composer {
     this.menu = null; // {kind: "slash"|"files", query, items, sel, start}
     this.history = null; // {list, i, text}
     this.focused = false;
-    // macOS's "Add period with double-space" (System Settings → Keyboard → Text Input), which
-    // the system's own text fields do and this one doesn't: on unless the person turned it off.
-    this.periodOn = PLATFORM.mac;
-    this.spaceAt = null; // where a space typed after a word left the cursor, for a second one
-    if (PLATFORM.mac) cx.spawn(async () => {
-      try {
-        const r = await exec("defaults", ["read", "-g", "NSAutomaticPeriodSubstitutionEnabled"]);
-        if (r.code === 0 && r.stdout.trim() === "0") this.periodOn = false;
-      } catch { /* unreadable: macOS's default, on */ }
-    });
+    this.period = new DoubleSpacePeriod(cx, this.ta);
     this.ta.on("change", (_e, cx) => {
       const before = this.value;
       this.value = this.ta.value();
@@ -189,25 +180,11 @@ export class Composer {
     this.value = this.ta.value();
   }
 
-  // macOS's double-space period: a word, then two spaces typed one right after the other,
-  // reads "word. ". Only right after that first space, so a space typed into a double space
-  // that is already there changes nothing.
+  // macOS's double-space period (period.js). A skill pill is not a word: no period after one.
   periodTyped(before) {
-    if (!this.periodOn) return;
-    const at = this.cursor;
-    const typedSpace = this.value.length === before.length + 1 && this.value[at - 1] === " ";
-    if (!typedSpace) { this.spaceAt = null; return; }
-    const word = (c) => c != null && /[\p{L}\p{N}]/u.test(c);
-    if (this.spaceAt === at - 1 && this.value[at - 2] === " " && word(this.value[at - 3])) {
-      this.spaceAt = null;
-      this.ta.set_selected_range({ start: at - 2, end: at - 1 });
-      this.ta.replace(".");
-      this.ta.set_selected_range({ start: at, end: at });
-      this.value = this.ta.value();
-      this.cursor = at;
-      return;
-    }
-    this.spaceAt = word(this.value[at - 2]) ? at : null;
+    const pillBefore = this.tokens().some((t) => t.range.end === this.cursor - 2);
+    const now = this.period.typed(before, this.value, this.cursor, { word: !pillBefore });
+    if (now !== null) this.value = now;
   }
 
   // A skill picked from the menu: a pill in place of the "/query" being typed, then a space.
@@ -355,15 +332,6 @@ function skillPillEl(tok, t) {
   return h_flex().h(h).px(6).gap(4).items_center().rounded(5).text_size(12.5).font_medium()
     .bg(alpha(t.accent, tok.selected ? 0.3 : 0.14)).text_color(t.accent)
     .child(icon("book", 11.5)).child(tok.token.label ?? tok.token.text);
-}
-
-// Where an edit from `a` to `b` ends in `b`: after what was typed or pasted.
-function editEnd(a, b) {
-  let p = 0;
-  while (p < a.length && p < b.length && a[p] === b[p]) p++;
-  let s = 0;
-  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
-  return b.length - s;
 }
 
 function escapeRe(s) {
