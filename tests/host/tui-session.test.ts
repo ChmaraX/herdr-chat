@@ -2,7 +2,7 @@
 // (`herdr-chat-host tui-session`), each agent its own way: Pi's lock-extension
 // label, Claude Code's live-process registry, Codex's newest rollout in the
 // TUI's folder since it started (one in another folder, or older, isn't it),
-// Antigravity's conversation database the TUI has open.
+// Antigravity's conversation database the TUI has open, omp's session file (else its newest in the folder).
 // The TUI is a real process (sleep), so its pid and start time are real; the terminal says it runs the agent
 // (its argv as Herdr reports it), so the host takes that pid.
 import { test } from "node:test";
@@ -118,4 +118,66 @@ test("tui-session: Antigravity by the conversation its process tree has open", {
       }
     });
   }
+});
+
+// omp: the session file its process tree has open, else the newest in its folder (the header's cwd) since it
+// started. How it can go wrong, and the case that catches it:
+// - omp's other files under its agent dir (a log, a session's artifacts) taken for the session: "agent.log" below;
+// - another folder's newer session taken when none is open: "elsewhere";
+// - a session from before the TUI started taken (another omp's, done): "old";
+// - none at all: a reason, not a guess.
+test("tui-session: omp by the session it has open, else the newest in its folder since it started", { skip: process.platform === "win32" && "no lsof on Windows" }, async (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "herdr-chat-omp-tui-")));
+  const cwd = join(home, "repo");
+  mkdirSync(cwd);
+  const sessions = join(home, ".omp", "agent", "sessions");
+  const session = (folder: string, id: string, forCwd: string, ageS = 0) => {
+    mkdirSync(join(sessions, folder), { recursive: true });
+    const f = join(sessions, folder, `2026-12-01T10-00-00-000Z_${id}.jsonl`);
+    writeFileSync(f, jsonl([{ type: "session", version: 3, id, cwd: forCwd }]));
+    const at = new Date(Date.now() - ageS * 1000);
+    utimesSync(f, at, at);
+    return f;
+  };
+  const holds = async (files: string[]) => {
+    const script = `const fs = require("fs"); for (const f of JSON.parse(process.argv[1])) fs.openSync(f, "r"); console.log("open"); setTimeout(() => {}, 30000);`;
+    const tui = spawn("sh", ["-c", `"$0" -e "$1" "$2"; true`, process.execPath, script, JSON.stringify(files)], { stdio: ["ignore", "pipe", "ignore"] });
+    await once(tui.stdout!, "data");
+    return tui;
+  };
+  const ask_ = (pid: number) => ask("omp", pid, cwd, { HOME: home, PI_CODING_AGENT_DIR: "", XDG_DATA_HOME: "", PI_CONFIG_DIR: "" });
+  const log = join(home, ".omp", "agent", "agent.log");
+  mkdirSync(join(log, ".."), { recursive: true });
+  writeFileSync(log, "");
+
+  await t.test("none: a reason", async () => {
+    const tui = await holds([log]);
+    try {
+      assert.match(ask_(tui.pid!).error!, /no omp session in this folder since it started: send it a message first/);
+    } finally {
+      tui.kill();
+    }
+  });
+  await t.test("the one it has open, beside its log", async () => {
+    const open = session("-repo", "019a-open", cwd, 3600);
+    const tui = await holds([open, log]);
+    try {
+      assert.equal(ask_(tui.pid!).ok?.session, open);
+    } finally {
+      tui.kill();
+    }
+  });
+  await t.test("none open: the newest in its folder since it started, not another folder's, not an older one", async () => {
+    const tui = await holds([log]);
+    try {
+      await new Promise((r) => setTimeout(r, 1200));
+      session("-repo", "019a-old", cwd, 3600);
+      const mine = session("-repo", "019a-mine", cwd);
+      await new Promise((r) => setTimeout(r, 50));
+      session("-elsewhere", "019a-elsewhere", join(home, "elsewhere"));
+      assert.equal(ask_(tui.pid!).ok?.session, mine);
+    } finally {
+      tui.kill();
+    }
+  });
 });
