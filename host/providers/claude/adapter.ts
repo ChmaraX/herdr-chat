@@ -46,6 +46,15 @@ const displayName = (m: Rec) => String(m.displayName ?? m.value).replace(/\s*\(r
 /** Claude Code's alias that runs Opus in plan mode and Sonnet otherwise (supportedModels may not list it). */
 const OPUSPLAN = "opusplan";
 
+/** The cache lifetime an assistant record's usage shows it wrote: 1 h or 5 min, or null when it wrote none. */
+export function cacheTtlOf(rec: Rec): number | null {
+  const c = rec.type === "assistant" ? rec.message?.usage?.cache_creation : null;
+  if (!c || typeof c !== "object") return null;
+  if (c.ephemeral_1h_input_tokens > 0) return 60 * 60 * 1000;
+  if (c.ephemeral_5m_input_tokens > 0) return 5 * 60 * 1000;
+  return null;
+}
+
 type PendingAsk = { requestId: string; kind: "permission" | "plan" | "questions"; request: Rec };
 
 export class ClaudeAdapter implements ProviderAdapter {
@@ -55,6 +64,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES,
     extensionUi: false, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true,
+    // Anthropic's default cache lifetime; a request that writes the 1-hour cache switches it (cacheTtlOf).
+    promptCacheTtlMs: 5 * 60 * 1000,
   };
   private opts: AdapterOptions;
   private proc: ClaudeProcess | null = null;
@@ -321,6 +332,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       case "system":
         this.onSystem(rec);
         break;
+    }
+    const ttl = cacheTtlOf(rec);
+    if (ttl != null && ttl !== this.capabilities.promptCacheTtlMs) {
+      this.capabilities.promptCacheTtlMs = ttl;
+      this.emit({ type: "capabilities", capabilities: { promptCacheTtlMs: ttl } });
     }
     const before = this.mapper.running;
     for (const ev of this.mapper.map(rec)) this.forward(ev);
