@@ -5,6 +5,8 @@ import { WebSocketServer, WebSocket } from "ws";
 import { LineFramer, MAX_RECORD_BYTES } from "./framing.ts";
 import type { Chat, Patch, Sink } from "./chat.ts";
 import { hostBuild } from "./build.ts";
+import { deltaKind, makeDelta } from "./delta.ts";
+import type { WireItem } from "./timeline.ts";
 
 export const PROTOCOL_VERSION = 1;
 const HELLO_TIMEOUT_MS = 5000;
@@ -98,8 +100,29 @@ class Client {
   seq = 0;
   ready = false;
   kind = "unknown";
+  /** The client asked for deltas (hello `deltas: true`). */
+  deltas = false;
+  /** Streaming items as this client last got them, to diff against. Cleared on every snapshot. */
+  private sent = new Map<string, WireItem>();
   constructor(peer: Peer) {
     this.peer = peer;
+  }
+  snapshot(snap: object): void {
+    this.sent.clear();
+    this.send({ t: "snapshot", seq: ++this.seq, ...snap });
+  }
+  patch(p: Patch): void {
+    this.send({ t: "patch", seq: ++this.seq, state: p.state, upsert: this.deltas ? this.asDeltas(p.upsert) : p.upsert, remove: p.remove });
+    for (const id of p.remove) this.sent.delete(id);
+  }
+  /** `upsert` for a client that takes deltas: a streaming item it already has goes as what changed. */
+  private asDeltas(upsert: WireItem[]): unknown[] {
+    return upsert.map((it) => {
+      const prev = this.sent.get(it.id);
+      if (deltaKind(it)) this.sent.set(it.id, it);
+      else this.sent.delete(it.id);
+      return prev && prev.kind === it.kind ? makeDelta(prev, it) : it;
+    });
   }
   send(rec: Record<string, unknown>): void {
     if (!this.peer.open) return;
@@ -221,6 +244,7 @@ export class ChatServer implements Sink {
         clearTimeout(timer);
         client.ready = true;
         client.kind = String(rec.client ?? "unknown");
+        client.deltas = rec.deltas === true;
         // Flush pending changes to the others first: this client starts from the snapshot.
         this.chat.flush();
         this.clients.add(client);
@@ -252,17 +276,16 @@ export class ChatServer implements Sink {
   }
 
   private sendSnapshot(client: Client): void {
-    const snap = this.chat.snapshotData();
-    client.send({ t: "snapshot", seq: ++client.seq, ...snap });
+    client.snapshot(this.chat.snapshotData());
   }
 
   // Sink
   patch(p: Patch): void {
-    for (const c of this.clients) c.send({ t: "patch", seq: ++c.seq, state: p.state, upsert: p.upsert, remove: p.remove });
+    for (const c of this.clients) c.patch(p);
   }
   snapshot(): void {
     const snap = this.chat.snapshotData();
-    for (const c of this.clients) c.send({ t: "snapshot", seq: ++c.seq, ...snap });
+    for (const c of this.clients) c.snapshot(snap);
   }
   toast(level: "info" | "warning" | "error", text: string): void {
     for (const c of this.clients) c.send({ t: "toast", level, text });

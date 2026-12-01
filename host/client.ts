@@ -4,6 +4,7 @@ import type { Socket } from "node:net";
 import { LineFramer } from "./framing.ts";
 import { readRegistry } from "./registry.ts";
 import type { RegistryEntry } from "./registry.ts";
+import { applyDelta } from "./delta.ts";
 
 type Rec = Record<string, any>;
 
@@ -23,9 +24,10 @@ export class ChatClient {
   private listeners = new Set<() => void>();
   seqErrors: string[] = [];
 
-  static async connect(port: number, token: string, kind = "test", timeoutMs = 5000): Promise<ChatClient> {
+  /** `deltas`: ask the host for streaming items as deltas (protocol.md "Deltas"), as the mod does. */
+  static async connect(port: number, token: string, kind = "test", timeoutMs = 5000, o: { deltas?: boolean } = {}): Promise<ChatClient> {
     const c = new ChatClient();
-    await c.open(port, token, kind, timeoutMs);
+    await c.open(port, token, kind, timeoutMs, o.deltas === true);
     return c;
   }
 
@@ -35,7 +37,7 @@ export class ChatClient {
     return ChatClient.connect(reg.port, reg.token, kind);
   }
 
-  private open(port: number, token: string, kind: string, timeoutMs: number): Promise<void> {
+  private open(port: number, token: string, kind: string, timeoutMs: number, deltas: boolean): Promise<void> {
     return new Promise((resolve, reject) => {
       const s = connect(port, "127.0.0.1");
       this.socket = s;
@@ -64,7 +66,7 @@ export class ChatClient {
         reject(new Error("Connection closed"));
         this.notify();
       });
-      s.on("connect", () => s.write(JSON.stringify({ t: "hello", v: 1, token, client: kind }) + "\n"));
+      s.on("connect", () => s.write(JSON.stringify({ t: "hello", v: 1, token, client: kind, ...(deltas ? { deltas: true } : {}) }) + "\n"));
     });
   }
 
@@ -92,7 +94,10 @@ export class ChatClient {
         }
         for (const it of rec.upsert ?? []) {
           const i = this.items.findIndex((x) => x.id === it.id);
-          if (i >= 0) this.items[i] = it;
+          if (it.d === 1) {
+            if (i < 0) throw new Error(`delta for an unknown item ${it.id}`);
+            this.items[i] = applyDelta(this.items[i], it);
+          } else if (i >= 0) this.items[i] = it;
           else this.items.push(it);
         }
         const rm = new Set(rec.remove ?? []);
