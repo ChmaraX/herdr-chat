@@ -231,8 +231,13 @@ A chat whose host started before an install runs older code (protocol.md v3.5).
 | The welcome, the registry and `herdr-chat-host build` disagree, so the install's build never matches a host's and every chat looks outdated | `update.test.ts` "the build"; `install-e2e.sh`: config.json's build is the installed host's |
 | A restart's shutdown hangs on a client that never closes its side, so the new host never starts | `update.test.ts` "shutdown ends the host even when a client never closes its side" |
 | A host from before 0.3 hangs on its way out (it had that bug) | not covered: the chat kills a host terminal that's still live 5 s after its shutdown |
+| The release lookup never sees a release: GitHub's API refuses a request without a User-Agent (403) and the failure passes for being offline | E2E `update-release`: the feed (`release-feed.py`) answers as GitHub does, 403 without a User-Agent; the lookup must get the release |
 | A chat restarts without the person's answer | E2E `update`: A's host pid unchanged until Restart |
+| Every chat restarts at once after an update: every agent starts together, the machine stalls, Pi is late ("taking a long time to start") and the app freezes | E2E `update`: after Update, the chat on screen restarts; B, quiet in the background, keeps its old host until it's opened |
 | A restart loses the conversation | E2E `update`: the same session file and the same messages after the restart |
+| A restart blanks the chat while the new host reads the history (an empty snapshot first) | `resume.test.ts` "a restarted host that is still reading the history": pending snapshots are marked, the first unmarked one has it all; E2E `update`: A's Pi takes 3 s to read its history, and every debug dump from Restart to the new host shows all its messages (`update-restart-frames.tsv`) |
+| A long session's history (over 8 MiB) doesn't load after a restart | `resume.test.ts` "a session whose history is over 8 MiB": an 11 MiB session, every turn back, no warning |
+| A restart unpins the chat in the agents list (the pin was the old host terminal's) | E2E `update`: A pinned, restarted on a new host terminal, still pinned |
 | A working chat is cut off mid-turn | E2E `update`: B keeps its old host while working, restarts once stopped |
 | A sub-agent's host is restarted (its parent loses it) | E2E `update`: the sub-agent's pid and terminal unchanged |
 | A chat waiting on its own sub-agents restarts, and their reports go to a dead terminal | not covered (quiet() requires no live child of the host's terminal) |

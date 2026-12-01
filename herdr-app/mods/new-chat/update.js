@@ -7,11 +7,13 @@
 //    reloads). The update is done when that terminal ends: the floating block
 //    watches it and says how it went; on success the question closes, then
 //    question 2.
-// 2. "Restart N chats on X?": after an install, chats whose host started
+// 2. "Update N chats?": after an install, chats whose host started
 //    before it and runs other code (its registry's build and start, against
-//    config.json's build and installedAt). Restart sets the shared RESTART_ALL
+//    config.json's build and installedAt). Update sets the shared RESTART_ALL
 //    key; each chat (mods/chat/update.js) restarts its host on the same
-//    session as soon as it is quiet. Later leaves a bar in each of them.
+//    session once it is quiet and on screen: the one showing now, the others
+//    as the person opens them, so agents start one at a time, never all at
+//    once. Later leaves a bar in each of them.
 //
 // The floating block (main.js Commands) checks; the question is an overlay of
 // this mod with props {role: "update", …}: a window, not a dialog. A dialog
@@ -112,7 +114,11 @@ export async function checkRunning() {
   return true;
 }
 
-/** Question 1, once a day (`now`: a check the person asked for, whenever): a newer release than the installed one. */
+/**
+ * Question 1, once a day (`now`: a check the person asked for, whenever): a newer release than the
+ * installed one. The daily lookup fails quietly (offline: tomorrow). One the person asked for throws,
+ * and the caller shows why: a lookup that always fails must not pass for "no update".
+ */
 export async function checkRelease({ now = false } = {}) {
   const cfg = await config();
   const s = await prefs();
@@ -121,10 +127,13 @@ export async function checkRelease({ now = false } = {}) {
   setShared(CHECKED, Date.now());
   let rel;
   try {
-    const r = await fetch(s.feed || `https://api.github.com/repos/${REPO}/releases/latest`, { headers: { accept: "application/vnd.github+json" } });
-    if (!r.ok) return null;
+    // GitHub's API refuses a request without a User-Agent (403), and the app's fetch sends none.
+    const r = await fetch(s.feed || `https://api.github.com/repos/${REPO}/releases/latest`,
+      { headers: { accept: "application/vnd.github+json", "user-agent": `herdr-chat/${cfg.version ?? "0"}` } });
+    if (!r.ok) throw new Error(`GitHub answered ${r.status}: ${(await r.text().catch(() => "")).trim().slice(0, 160)}`);
     rel = await r.json();
-  } catch {
+  } catch (e) {
+    if (now) throw new Error(`Couldn't look up the latest release: ${e?.message ?? e}`);
     return null; // offline: tomorrow
   }
   const latest = String(rel.tag_name ?? "").replace(/^v/, "");
@@ -140,7 +149,11 @@ export async function checkRelease({ now = false } = {}) {
  * part of the command text.
  */
 function updateArgv(cfg, version) {
-  const dirs = [cfg.node, cfg.hc, cfg.pi, cfg.claude, cfg.codex].filter((p) => typeof p === "string" && p.includes("/")).map((p) => p.slice(0, p.lastIndexOf("/")));
+  // Windows: the install's Git Bash (config.json "shell"), no /usr/bin/env, as a login shell: Git's /etc/profile
+  // puts its tools (sh, cygpath, sha256sum…) on PATH, which a default Git for Windows leaves out of the user's.
+  // The app home is an argument too, never part of the command text.
+  if (cfg.shell) return [cfg.shell, "-lc", `export HERDR_APP_HOME="$2"; ${cfg.update} --version "$1"`, "sh", version, appHome()];
+  const dirs = [cfg.node, cfg.hc, cfg.pi, cfg.claude, cfg.codex, cfg.agy].filter((p) => typeof p === "string" && p.includes("/")).map((p) => p.slice(0, p.lastIndexOf("/")));
   const path = [...new Set([...dirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])].join(":");
   return ["/usr/bin/env", `PATH=${path}`, `HERDR_APP_HOME=${appHome()}`, "sh", "-c", `${cfg.update} --version "$1"`, "sh", version];
 }
@@ -218,9 +231,9 @@ export class UpdateQuestion {
     let title, body, buttons;
     if (p.step === "restart") {
       title = `herdr-chat ${p.version ?? ""} is installed`.trim();
-      body = [`${p.count} ${p.count === 1 ? "chat still runs" : "chats still run"} the version from before. Restart ${p.count === 1 ? "it" : "them"} to update?`,
-        "Each conversation stays where it is. A chat that's working, or waiting on sub-agents, restarts when it's done."];
-      buttons = [btn("update-later", "Later", false, "later"), btn("update-restart", p.count === 1 ? "Restart chat" : "Restart chats", true, "restart")];
+      body = [`${p.count} ${p.count === 1 ? "chat still runs" : "chats still run"} the version from before. Update ${p.count === 1 ? "it" : "them"}?`,
+        "Each chat restarts when you open it, and its conversation stays. A chat that's working, or waiting on sub-agents, restarts when it's done."];
+      buttons = [btn("update-later", "Later", false, "later"), btn("update-restart", p.count === 1 ? "Update chat" : "Update chats", true, "restart")];
     } else if (this.state === "running") {
       title = `Updating herdr-chat to ${p.version}…`;
       body = ["Your chats keep running. You'll be asked to restart them on the new version."];
