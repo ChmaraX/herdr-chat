@@ -39,6 +39,8 @@ const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v
 const STALL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_STALL_MS, 90_000);
 const INTERRUPT_MS = () => num(process.env.HERDR_CHAT_CLAUDE_INTERRUPT_MS, 8_000);
 const POLL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_POLL_MS, 1_000);
+/** How long an in-process /clear may take before the CLI is restarted instead. */
+const CLEAR_MS = () => num(process.env.HERDR_CHAT_CLAUDE_CLEAR_MS, 15_000);
 /** A model without its context suffix: `opus[1m]` → `opus`, `claude-opus-5-5[1m]` → `claude-opus-5-5`. */
 const withoutContext = (model: string) => model.replace(/\[[^\]]+\]$/, "");
 /** A supportedModels entry's name as the chip and picker show it: "Sonnet 5.5 (recommended)" → "Sonnet 5.5". */
@@ -267,12 +269,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private stopTimers(): void {
-    for (const t of this.tasks.values()) clearInterval(t.timer);
-    this.tasks.clear();
-    this.liveOutput.clear();
-    for (const t of [this.watchdog, this.settleTimer, this.interruptTimer]) if (t) clearTimeout(t);
-    this.watchdog = this.settleTimer = this.interruptTimer = null;
-    this.asks.clear();
+    this.endSessionState();
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
     if (this.compactWaiter) {
       this.compactWaiter.reject(new Error("Claude Code stopped"));
       this.compactWaiter = null;
@@ -281,6 +280,16 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.clearWaiter.reject(new Error("Claude Code stopped"));
       this.clearWaiter = null;
     }
+  }
+
+  /** What belongs to one session of the process: its tasks, live output, asks, and the settle and interrupt timers. */
+  private endSessionState(): void {
+    for (const t of this.tasks.values()) clearInterval(t.timer);
+    this.tasks.clear();
+    this.liveOutput.clear();
+    for (const t of [this.settleTimer, this.interruptTimer]) if (t) clearTimeout(t);
+    this.settleTimer = this.interruptTimer = null;
+    this.asks.clear();
   }
 
   /** Stall watchdog: a run with no record for a while (and nothing for the user to answer) gets a warning. */
@@ -327,12 +336,20 @@ export class ClaudeAdapter implements ProviderAdapter {
       case "system":
         this.onSystem(rec);
         break;
+      case "result":
+        // The CLI's total only grows within a process, unless something (a /clear) restarts it: bank what it had.
+        if (typeof rec.total_cost_usd === "number" && rec.total_cost_usd < this.mapper.totalCost) {
+          this.costBase += this.mapper.totalCost;
+          this.mapper.totalCost = 0;
+        }
+        break;
     }
     const before = this.mapper.running;
     for (const ev of this.mapper.map(rec)) this.forward(ev);
     if (rec.type === "result" && rec.local_command === "clear" && this.clearWaiter) {
       const w = this.clearWaiter;
       this.clearWaiter = null;
+      this.mapper.clearOwn = false;
       w.resolve();
     }
     if (before && !this.mapper.running && this.interruptTimer) {
@@ -724,7 +741,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private clearInProcess(p: ClaudeProcess): Promise<void> {
-    this.costBase += this.mapper.totalCost;
+    // What the old session left behind goes, as a restart would drop it; the process's settings stay.
+    this.endSessionState();
+    this.forked = null;
     const old = this.mapper;
     const m = new ClaudeMapper();
     m.permissionMode = old.permissionMode;
@@ -732,12 +751,17 @@ export class ClaudeAdapter implements ProviderAdapter {
     m.terminalCommands = old.terminalCommands;
     m.sawStates = old.sawStates;
     m.sessionId = old.sessionId;
+    m.contextWindow = old.contextWindow;
+    // The process's cost so far: onRecord banks it if the CLI's total starts again after the /clear.
+    m.totalCost = old.totalCost;
+    // Our /clear is a new session, not a run: no "started a run on its own", no "finished".
+    m.clearOwn = true;
     this.mapper = m;
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.clearWaiter === w) this.clearWaiter = null;
         reject(new Error("Claude Code did not finish /clear"));
-      }, 15_000);
+      }, CLEAR_MS());
       const w = {
         resolve: () => (clearTimeout(timer), resolve()),
         reject: (e: Error) => (clearTimeout(timer), reject(e)),

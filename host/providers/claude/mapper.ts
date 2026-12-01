@@ -68,6 +68,8 @@ export class ClaudeMapper {
   terminalCommands: string[] = [];
   /** Set by the adapter: our own /compact is running (a compaction, not a run). */
   compactOwn = false;
+  /** Set by the adapter: our own /clear is running (a new session, not a run). */
+  clearOwn = false;
   /** Set by the adapter while an interrupt is on its way. */
   aborting = false;
   /** Set by the adapter: the CLI emits session_state_changed (the env flag took). */
@@ -124,7 +126,7 @@ export class ClaudeMapper {
     this.running = true;
     this.turnText = false;
     this.turnError = false;
-    if (this.compactOwn) {
+    if (this.compactOwn || this.clearOwn) {
       this.suppressRun = true;
       return [];
     }
@@ -373,6 +375,7 @@ export class ClaudeMapper {
       const s = typeof rec.uuid === "string" ? this.sent.get(rec.uuid) : undefined;
       if (s) return this.echo(s);
       const text = typeof c === "string" ? c : textOf(c);
+      if (this.clearOwn && text.trim() === "/clear") return []; // our /clear's echo: a new session, not a prompt
       if (/^\s*<(local-command-stdout|local-command-stderr|command-name|local-command-caveat)>/.test(text)) return [];
       // Not one we sent (the CLI replays our uuid): the agent's own.
       const images = imagesOf(c);

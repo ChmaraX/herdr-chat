@@ -369,19 +369,51 @@ test("claude: /compact, an image prompt, sessions + switch + new, and the TUI ha
 
     const starts = () => h.inputs().filter((r) => r._start).length;
     const startsBefore = starts();
+    await c.waitFor((x) => x.state.usage?.cost > 0, 3000, "cost before /clear");
+    const costBefore = c.state.usage.cost;
+    const statusesBefore = h.statuses.length;
     await c.req("new_session");
     await c.waitFor((x) => idle(x) && x.state.sessionFile !== first, 5000);
     assert.deepEqual(c.items, []);
     assert.equal(starts(), startsBefore, "/clear runs inside the running CLI: no respawn");
     assert.equal(h.inputs().filter((r) => r.type === "user").at(-1).message.content, "/clear");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(c.items, [], "no 'started a run on its own' after our /clear");
+    assert.ok(!h.statuses.slice(statusesBefore).some((s) => /^working/.test(s)), `our /clear is not a run: ${h.statuses.slice(statusesBefore)}`);
+    await c.waitFor((x) => x.state.usage, 3000, "usage after /clear");
+    assert.equal(c.state.usage.cost, costBefore, "the chat's cost keeps what the old session spent");
     await c.req("send", { text: "fresh start" });
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: fresh start"), 5000);
+    await c.waitFor((x) => x.state.usage?.cost > costBefore, 3000, "the cost adds the new session's");
     const { sessions } = await c.req("sessions");
     assert.deepEqual(sessions.map((s: any) => [s.firstMessage, s.path === first]).sort(), [["What colour is this?", true], ["fresh start", false]]);
     await c.req("switch_session", { path: first });
     await c.waitFor((x) => idle(x) && x.state.sessionFile === first && x.items.some((i) => i.text === "Red."), 5000);
     assert.ok((c.items as any[]).some((i) => i.kind === "notice" && /^Compacted the conversation \(\d+k tokens before\)\.$/.test(i.text)), "the compaction shows in history");
     h.artifact("claude-session-ops");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("claude: a /clear the CLI never finishes falls back to a restart on a new session", async () => {
+  const h = await startClaude({ name: "claude-clear-hangs", speed: 4, scenario: { clearHangs: true, default: [{ text: "ok: {prompt}" }] }, env: { HERDR_CHAT_CLAUDE_CLEAR_MS: "600" } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "before" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: before"), 5000);
+    const first = c.state.sessionFile;
+    const starts = () => h.inputs().filter((r) => r._start).length;
+    const startsBefore = starts();
+    await c.req("new_session");
+    await c.waitFor((x) => idle(x) && x.state.sessionFile !== first, 5000, "a new session after the fallback");
+    assert.deepEqual(c.items, []);
+    assert.equal(starts(), startsBefore + 1, "the CLI was restarted");
+    await c.req("send", { text: "after" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: after"), 5000);
+    assert.deepEqual((c.items as any[]).filter((i) => i.kind === "user").map((i) => i.text), ["after"], "the new session has only its own prompt");
+    h.artifact("claude-clear-hangs");
   } finally {
     await h.stop();
   }

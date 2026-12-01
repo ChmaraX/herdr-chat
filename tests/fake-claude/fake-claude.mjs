@@ -459,6 +459,8 @@ async function localCommand(prompt, ctx) {
     return true;
   }
   if (name === "clear") {
+    // "clearHangs": a CLI that never finishes it (the host falls back to a restart).
+    if (scenario.clearHangs) await new Promise(() => {});
     // In process, as the real CLI: a reset, then a new session (new id and transcript) announced by init.
     await sleep(scenario.clearMs ?? 200);
     const next = randomUUID();
