@@ -610,9 +610,9 @@ finds and treats it ([research/subagent-chat.md](research/subagent-chat.md)).
 
 ### The host as a sub-agent: `herdr-chat-host run`
 
-`bin/herdr-chat-subagent [--provider pi|claude|codex|agy] [--session <f>] [--cwd <d>] [-- <agent args>]`
+`bin/herdr-chat-subagent [--provider pi|claude|codex|agy|devin] [--session <f>] [--cwd <d>] [-- <agent args>]`
 (= `herdr-chat-host run …`) is what a parent agent's `hc run` starts, directly or
-through the hc templates `pi-chat`, `claude-chat`, `codex-chat`, `agy-chat`. It `serve`s with:
+through the hc templates `pi-chat`, `claude-chat`, `codex-chat`, `agy-chat`, `devin-chat`. It `serve`s with:
 
 - `--chat c-<8 hex>`: a fresh id each time (`--chat` is refused: a known id resumes that chat's session);
 - `--state-dir ${HERDR_APP_HOME:-~/.config/herdr-app}/data/herdr-chat`, where the mod reads the registry;
