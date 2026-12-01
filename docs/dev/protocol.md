@@ -629,6 +629,13 @@ Before it serves, it labels its own terminal (`hc label $HC_TERMINAL_ID …`):
 | `herdr-chat.role` | `subagent` (a chat's own host: `host`) | `sweepOrphans` ends only `role=host` terminals |
 | `herdr-chat.provider` | `pi` / `claude` / `codex` | the dialog's `provider` prop |
 
+A chat's own host (`role=host`, started by the mod) can carry three more:
+
+| Label | Value | Set by | Read by |
+|---|---|---|---|
+| `herdr-chat.kept` | `1` | the mod's `hc run`, with `keepAgentsOnClose` in settings.json | panewatch (off), `sweepOrphans` and `healHost` (leave it alone), `keepHostHidden` (no pane), chat-agents (its row), chat-menu |
+| `herdr-chat.space`, `herdr-chat.tab`, `herdr-chat.pane` | where its chat is open (the last view's place) | the mod (`labelKept`) | chat-agents: the row's space, and the pane its click focuses |
+
 A failed label is a `! hc label …` line on the transcript; the host serves its parent anyway.
 The transcript's second line is a hint: `sub-agent chat · in Herdr: right-click → Open as chat`.
 

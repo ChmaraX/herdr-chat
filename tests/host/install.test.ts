@@ -108,8 +108,10 @@ test("layout: Herdr's own layout on screen: the person's one copy is edited, nev
   assert.equal(JSON.parse(read(bare, "main")).terminal_menu, undefined);
 });
 
-test("mods: the agents copy is installed only while a sub-agent row's click goes through peek()", () => {
-  const shipped = (rowClick: string) => `import { View } from "gpui-kit";
+test("mods: the agents copy is installed only while a sub-agent row's click goes through peek(), its list and rows rewritten for kept chats", () => {
+  const LIST = "    let list = agents();\n    list = list.filter((a) => a);";
+  const ROW = `    const row = (a) => h_flex().id(a.address).on_click(() => run("pane.focus", { pane: a.pane })).child("z");`;
+  const shipped = (rowClick: string, list = LIST, row = ROW) => `import { View } from "gpui-kit";
 export default class Agents extends View {
   peek(addr) {
     run("terminal.peek", { terminal: addr });
@@ -121,11 +123,32 @@ export default class Agents extends View {
   }
 
   render(cx) {
-    return div();
+${list}
+${row}
+    return div().children(list.map(row));
   }
 }
 `;
   assert.equal(agentsBase(shipped(".on_click(() => this.peek(k.address))")).ok, true);
+  // The copy reads its agents (kept chats too) through this.agents(), and an agent row's click and
+  // right-click go through this.open(a) and this.rowMenu(a, cx): chat-agents' overrides.
+  const rewritten = (agentsBase(shipped(".on_click(() => this.peek(k.address))")) as { base: string }).base;
+  assert.match(rewritten, /let list = this\.agents\(\);/);
+  assert.doesNotMatch(rewritten, /let list = agents\(\);/);
+  assert.match(rewritten, /\.on_click\(\(\) => this\.open\(a\)\)\.on_mouse_down\("right", \(_e, cx\) => this\.rowMenu\(a, cx\)\)/);
+  assert.doesNotMatch(rewritten, /pane\.focus", \{ pane: a\.pane \}/);
+  // A list whose shape changed: copied as it is, with a note (kept chats get no row; sub-agents still open as chats).
+  const noList = agentsBase(shipped(".on_click(() => this.peek(k.address))", "    let list = visibleAgents();")) as { ok: boolean; base: string; note?: string };
+  assert.equal(noList.ok, true);
+  assert.match(noList.note ?? "", /let list = agents\(\);/);
+  assert.match(noList.base, /let list = visibleAgents\(\);/);
+  const noRow = agentsBase(shipped(".on_click(() => this.peek(k.address))", LIST, `    const row = (a) => h_flex().on_click(() => run("agent.focus", { terminal: a.address }));`)) as { ok: boolean; base: string; note?: string };
+  assert.equal(noRow.ok, true);
+  assert.match(noRow.note ?? "", /pane\.focus/);
+  assert.match(noRow.base, /let list = agents\(\);/, "not half rewritten");
+  // Shipped code with a replacement pattern in it is copied as written.
+  const dollars = (agentsBase(shipped(".on_click(() => this.peek(k.address))", LIST + "\n    const price = \"$&$'$$\";")) as { base: string }).base;
+  assert.match(dollars, /const price = "\$&\$'\$\$";/);
   assert.equal(agentsBase(shipped(`.on_click(() => (this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))`)).ok, true, "0.1.14's row");
   const inline = agentsBase(shipped(`.on_click(() => run("terminal.peek", { terminal: k.address }))`));
   assert.equal(inline.ok, false);
