@@ -1,7 +1,7 @@
 // The sub-agents note in each agent's own instruction file: Pi's AGENTS.md,
-// Claude Code's CLAUDE.md, Codex's AGENTS.md. It tells an agent that runs in
-// Herdr to start its Pi, Claude Code, Codex or Antigravity sub-agents with the hc
-// templates install.sh writes (pi-chat, claude-chat, codex-chat, agy-chat), so the
+// Claude Code's CLAUDE.md, Codex's AGENTS.md, omp's AGENTS.md. It tells an agent that runs in
+// Herdr to start its Pi, Claude Code, Codex, Antigravity or omp sub-agents with the hc
+// templates install.sh writes (pi-chat, claude-chat, codex-chat, agy-chat, omp-chat), so the
 // person can open them as chats. (Antigravity gets no note of its own: where agy
 // reads instructions from isn't settled, so only the other agents learn of agy-chat.)
 //
@@ -14,7 +14,8 @@
 //
 //   node install/instructions.ts install|uninstall <app home>
 //   (Pi: $PI_CODING_AGENT_DIR else ~/.pi/agent; Claude Code: $CLAUDE_CONFIG_DIR
-//   else ~/.claude; Codex: $CODEX_HOME else ~/.codex)
+//   else ~/.claude; Codex: $CODEX_HOME else ~/.codex; omp: ~/<$PI_CONFIG_DIR or .omp>/agent, not
+//   $PI_CODING_AGENT_DIR, which is Pi's too)
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -24,22 +25,24 @@ export const END = "<!-- herdr-chat:subagents end -->";
 export const BLOCK = [
   BEGIN,
   "## Sub-agents in Herdr",
-  'To start a Pi, Claude Code, Codex or Antigravity sub-agent, run `hc run --bg --name <name> pi-chat "<task>"` (or `claude-chat`, `codex-chat`, `agy-chat`), so the person can open it as a chat.',
-  "Use `hc run --bg --name <name> -- pi` (or `-- claude`, `-- codex`, `-- agy`) only when you need its terminal UI.",
+  'To start a Pi, Claude Code, Codex, Antigravity or omp sub-agent, run `hc run --bg --name <name> pi-chat "<task>"` (or `claude-chat`, `codex-chat`, `agy-chat`, `omp-chat`), so the person can open it as a chat.',
+  "Use `hc run --bg --name <name> -- pi` (or `-- claude`, `-- codex`, `-- agy`, `-- omp`) only when you need its terminal UI.",
   "Everything else is the same: `hc send`, `hc wait`, `hc read` and `hc kill` by name.",
   END,
 ].join("\n") + "\n";
 
-export type Agent = { id: "pi" | "claude" | "codex"; name: string; dir: string; file: string };
+export type Agent = { id: "pi" | "claude" | "codex" | "omp"; name: string; dir: string; file: string };
 
 export function agents(env: NodeJS.ProcessEnv, home = env.HOME || homedir()): Agent[] {
   const pi = env.PI_CODING_AGENT_DIR || join(home, ".pi", "agent");
   const claude = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
   const codex = env.CODEX_HOME || join(home, ".codex");
+  const omp = join(home, env.PI_CONFIG_DIR || ".omp", "agent");
   return [
     { id: "pi", name: "Pi", dir: pi, file: join(pi, "AGENTS.md") },
     { id: "claude", name: "Claude Code", dir: claude, file: join(claude, "CLAUDE.md") },
     { id: "codex", name: "Codex", dir: codex, file: join(codex, "AGENTS.md") },
+    { id: "omp", name: "omp", dir: omp, file: join(omp, "AGENTS.md") },
   ];
 }
 
