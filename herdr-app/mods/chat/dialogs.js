@@ -4,11 +4,11 @@
 // first arrives (not in render): `DialogCard.sync` from the record handler.
 
 import { div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { alpha, icon } from "./util.js";
 import { SPACE } from "./space.js";
 import { commandLine, toolIcon, toolTitle } from "./cards.js";
-import { diffView } from "./rich.js";
+import { diffView, prose } from "./rich.js";
 import { QuestionsForm } from "./questions.js";
 
 export class DialogCard {
@@ -121,7 +121,7 @@ export class DialogCard {
           .on_click((_e, cx) => answer("cancel", null, cx)).child("Esc")))
       .when(Boolean(more), (e) => e.child(div().id(`dlg-more-${d.id}`).max_h(240).overflow_y_scroll().px(10).py(6).rounded(8).bg(t.background)
         .font_family(c.mono).text_size(11.5).text_color(t.muted).child(more)))
-      .when(Boolean(d.message), (e) => e.child(div().id(`dlg-message-${d.id}`).max_h(160).overflow_y_scroll().text_size(12.5).text_color(t.muted).child(d.message)))
+      .when(Boolean(d.message), (e) => e.child(div().id(`dlg-message-${d.id}`).max_h(160).overflow_y_scroll().text_size(12.5).text_color(t.muted).child(prose(`dlg-message-md-${d.id}`, d.message))))
       .child(body);
   }
 
@@ -184,8 +184,8 @@ export class DialogCard {
       .children(diff ? [diff] : [])
       // A plan to approve (Claude's ExitPlanMode) is markdown: render it as such, scrolling when long.
       .when(Boolean(d.message), (e) => e.child(/\n|^#|\*\*/.test(d.message)
-        ? div().id("dlg-message").max_h(260).overflow_y_scroll().px(10).py(8).rounded(8).bg(t.background).text_size(13).child(TextView.markdown(`dlg-md-${d.id}`, d.message))
-        : div().text_size(12.5).text_color(t.muted).child(d.message)))
+        ? div().id("dlg-message").max_h(260).overflow_y_scroll().px(10).py(8).rounded(8).bg(t.background).text_size(13).child(prose(`dlg-md-${d.id}`, d.message))
+        : div().text_size(12.5).text_color(t.muted).child(prose(`dlg-md-${d.id}`, d.message))))
       .children(args ? [args] : [])
       .child(h_flex().gap(8).flex_wrap().children(choices.map(button)))
       .children(wrap ? [wrap] : [])
