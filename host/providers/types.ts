@@ -61,6 +61,8 @@ export type Capabilities = {
   cost: boolean;
   /** A TUI hand-off exists. */
   tui: boolean;
+  /** How long the agent's prompt cache stays warm after a request, in ms; null = unknown (no cache chip). */
+  promptCacheTtlMs: number | null;
 };
 
 // ---------------------------------------------------------------- asks

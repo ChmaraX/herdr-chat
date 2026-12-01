@@ -403,6 +403,7 @@ capabilities: {
   images: boolean;                    // the current model takes images
   cost: boolean;                      // usage.cost is meaningful (Codex: tokens only)
   tui: boolean;                       // a TUI hand-off exists
+  promptCacheTtlMs?: number | null;   // how long the prompt cache stays warm after a request; null/absent = unknown, no cache chip
 };
 permissionMode: string | null;        // current id from capabilities.permissionModes
 ```

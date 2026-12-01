@@ -151,6 +151,8 @@ export class PiAdapter implements ProviderAdapter {
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: PI_THINKING_LEVELS, permissions: false, permissionModes: [],
     extensionUi: true, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true,
+    // Pi runs many providers and models, each with its own cache (or none): no one lifetime to show.
+    promptCacheTtlMs: null,
   };
   private opts: AdapterOptions;
   private proc: PiProcess | null = null;

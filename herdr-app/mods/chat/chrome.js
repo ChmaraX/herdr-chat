@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
 import { MOD, alpha, count, icon, money, providerIcon, spans, spansText, unwrapHc } from "./util.js";
-import { CACHE_TTL_MS, cacheLabel, cacheLeft } from "./cache.js";
+import { cacheChip } from "./cache.js";
 import { withKey } from "./shortcuts.js";
 import { planProgress, planSteps } from "./cards.js";
 
@@ -92,19 +92,16 @@ export function footerControls(v, t, { width }) {
       .when(cost != null, (e) => e.child(div().text_size(11.5).text_color(t.dim).child(money(cost)))));
     drawn.push("context", ...(cost != null ? ["cost"] : []));
   }
-  {
-    const leftMs = tier === "xs" || v.sub ? null : cacheLeft(v.store.items, provider);
-    if (leftMs != null) {
-      const label = cacheLabel(leftMs);
-      const warm = label !== "cold";
-      left.push(chipEl("chip-cache", t, { tip: warm ? `Prompt cache warm: ${label} left (${CACHE_TTL_MS[provider] / 60000} min after the last reply)` : "Prompt cache cold: the next message re-reads the whole context" })
-        .px(6).child(icon("clock", 12)).child(div().text_size(11.5).text_color(warm ? t.muted : t.dim).opacity(warm ? 1 : 0.7).child(label)));
-      drawn.push("cache");
-    }
+  const cache = cacheChip(v, tier);
+  if (cache) {
+    const { label, warm } = cache;
+    left.push(chipEl("chip-cache", t, { tip: warm ? `Prompt cache warm: ${label} left (${cache.ttlMs / 60000} min after the last request)` : "Prompt cache cold: the next message re-reads the whole context" })
+      .px(6).child(icon("clock", 12)).child(div().text_size(11.5).text_color(warm ? t.muted : t.dim).opacity(warm ? 1 : 0.7).child(label)));
+    drawn.push("cache");
   }
   v.footerChips = drawn;
   // Statuses: as many chips as fit, then "+N".
-  const leftW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (modes.length ? (tier === "md" ? 80 : 100) : 0) + (u ? (cost != null ? 90 : 50) : 0);
+  const leftW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (modes.length ? (tier === "md" ? 80 : 100) : 0) + (u ? (cost != null ? 90 : 50) : 0) + (cache ? 56 : 0);
   let room = tier === "xs" || tier === "sm" ? 0 : Math.max(0, width - leftW - 40);
   const list = caps?.extensionUi === false ? [] : v.visibleStatuses();
   const shown = [];
