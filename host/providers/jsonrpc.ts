@@ -1,4 +1,4 @@
-// An agent's stdio server child (`codex app-server`, `agy acp`): JSON-RPC over LF-framed
+// An agent's stdio server child (`codex app-server`, `agy acp`, `omp acp`): JSON-RPC over LF-framed
 // JSONL. Spawned in its own process group; correlates our requests, routes the server's
 // requests and notifications, keeps a stderr tail, tears down checked.
 import type { ChildProcess } from "node:child_process";
