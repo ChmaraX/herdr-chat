@@ -151,6 +151,7 @@ type ChatState = {
           steps: { text: string; status: "pending" | "in_progress" | "completed" }[] } | null;
   usage: { contextTokens: number | null; contextWindow: number | null; percent: number | null;
            cost: number | null } | null;
+  background: { id: string; kind: string; label: string; startedAt: number }[];  // v3.11
   queue: { steering: string[]; followUp: string[] };
   dialog: Dialog | null;         // the oldest open extension dialog; answer it to see the next
   dialogsPending: number;        // open dialogs, including `dialog`
@@ -731,3 +732,22 @@ historyPending: boolean;   // the agent is starting on a session whose history i
 - **Why.** Restarting every chat at once started every chat's agent at once. With 13 chats, Pi took 7–30 s to be ready (each loads the person's extensions), past the host's 10 s "taking a long time to start" warning, and the machine's load froze the app for seconds. A chat nobody looks at doesn't need the new code until it's opened.
 - **The rule** (`mods/chat/update.js` `due`): asked for every chat (the question's Update), a chat restarts once it is quiet **and** its tab is the one showing. Asked for this chat (its bar's Restart, `/reload`): once quiet, on screen or not. Only chats the person opens start an agent, one at a time.
 - **An old host meanwhile.** It keeps running the version it started with, which the install may have removed (it keeps two): the host is one bundled file, loaded whole at start (highlight.js and beautiful-mermaid included), and reads nothing of its folder after that.
+
+## v3.11: what runs in the background (additive)
+
+### ChatState
+
+```ts
+background: { id: string;          // the agent's task id
+              kind: string;        // what runs it: "Bash", "Monitor", "Explore agent", "Workflow"…
+              label: string;       // what it does (the tool call's description)
+              startedAt: number }[]  // when the host first saw it (ms since the epoch)
+// []: nothing running in the background (or the agent reports none)
+```
+
+- **Why.** A run can end with work still going: a Bash with `run_in_background`, a Monitor, a background subagent. The chat looked finished while the agent still had a loop polling a deploy, and the run its notification starts came out of nowhere.
+- **The host.** The agent's background work as it last listed it (a `background` event, the whole list each time; [] clears it). It belongs to the agent's process: a start (`Chat.start`) clears it, and so does the adapter when its process goes (an exit, the restart behind `/new` and `/resume`). It survives the end of a run, which is the point.
+  - Claude Code: every `system/background_tasks_changed` (`tasks: [{task_id, task_type, description, subagent_type?}]`), sent whole each time a background task starts or ends; a foreground Bash that turned into a task (`is_backgrounded: false`) is never in it. `kind` is the tool that started the task, which only `task_started` names (its `tool_use_id`) and which comes just after the list, so a Monitor shows as `Bash` for that moment (both are `local_bash`). A `local_agent` is `<subagent_type> agent`. `startedAt` is kept per task id across lists (`host/providers/claude/background.ts`).
+  - Codex reports none. Its background terminals are only a list the client asks for (`thread/backgroundTerminals/list`), with no notification when one starts or ends, and the adapter doesn't poll it (`research/provider-codex.md` §2).
+  - Pi and Antigravity report none.
+- **The mod.** A chip in the hint line under the composer, left of the branch (`chrome.js` `backgroundChip`), so it takes no room from the timeline: a spinner, then one task as its `kind` and `label`, several as "3 running in the background", then a clock (`util.js` `elapsed`: `8s`, `4m 05s`, `2h 14m`; the oldest task's) redrawn once a second while any shows (`main.js` `tick`). At most half the column wide; the hint text truncates first. A click (`click:background`) opens a popover above it listing each task whole, with its own clock; it closes with the last task. The dump has `background` (`[[kind, label], …]`) and `backgroundOpen`.
