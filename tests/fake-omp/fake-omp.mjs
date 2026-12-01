@@ -7,16 +7,11 @@
 // - `usage_update` at a turn's end with the session's spend, `cost: {amount, currency}`;
 // - its session a JSONL file, <agent dir>/sessions/<folder>/<time>_<id>.jsonl, written at the first prompt.
 // Prompts: "ECHO: x" answers "ok: x"; anything else streams a thought, a bash tool card and "Hello from omp".
-// The `omp` command line (not `acp`): prints a line, for a launcher's "installed" check.
+// It speaks ACP whatever its arguments (as fake-agy): a stand-in `omp` may pass `acp` on or not.
 import readline from "node:readline";
 import { mkdirSync, appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-
-if (process.argv[2] !== "acp") {
-  console.log("fake omp: run `omp acp`");
-  process.exit(0);
-}
 
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
 const update = (sessionId, u) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: u } });
