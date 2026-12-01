@@ -6,9 +6,6 @@
 // the host's CPU time (from /proc, Linux) and peak RSS while the answer streams.
 import { readFileSync } from "node:fs";
 import { idle } from "../host/harness.ts";
-import { ChatClient } from "../../host/client.ts";
-
-ChatClient.deltas = process.env.BENCH_DELTAS === "1";
 import { startClaude } from "../fake-claude/host.ts";
 
 const RUNS = Number(process.argv[2] ?? 3);
@@ -46,7 +43,7 @@ for (let i = 0; i < RUNS; i++) {
     args: ["--model", "haiku"],
   });
   try {
-    const c = h.client;
+    const c = process.env.BENCH_DELTAS === "1" ? await h.connect("test", { deltas: true }) : h.client;
     await c.waitFor(idle, 15_000, "started");
     const pid = h.proc.pid!;
     const base = c.records.length;

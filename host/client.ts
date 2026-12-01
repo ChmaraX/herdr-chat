@@ -9,8 +9,6 @@ import { applyDelta } from "./delta.ts";
 type Rec = Record<string, any>;
 
 export class ChatClient {
-  /** Ask the host for streaming deltas in the hello (tests and the benchmark turn it on). */
-  static deltas = false;
   socket!: Socket;
   state: any = {};
   items: any[] = [];
@@ -26,9 +24,10 @@ export class ChatClient {
   private listeners = new Set<() => void>();
   seqErrors: string[] = [];
 
-  static async connect(port: number, token: string, kind = "test", timeoutMs = 5000): Promise<ChatClient> {
+  /** `deltas`: ask the host for streaming items as deltas (protocol.md "Deltas"), as the mod does. */
+  static async connect(port: number, token: string, kind = "test", timeoutMs = 5000, o: { deltas?: boolean } = {}): Promise<ChatClient> {
     const c = new ChatClient();
-    await c.open(port, token, kind, timeoutMs);
+    await c.open(port, token, kind, timeoutMs, o.deltas === true);
     return c;
   }
 
@@ -38,7 +37,7 @@ export class ChatClient {
     return ChatClient.connect(reg.port, reg.token, kind);
   }
 
-  private open(port: number, token: string, kind: string, timeoutMs: number): Promise<void> {
+  private open(port: number, token: string, kind: string, timeoutMs: number, deltas: boolean): Promise<void> {
     return new Promise((resolve, reject) => {
       const s = connect(port, "127.0.0.1");
       this.socket = s;
@@ -67,7 +66,7 @@ export class ChatClient {
         reject(new Error("Connection closed"));
         this.notify();
       });
-      s.on("connect", () => s.write(JSON.stringify({ t: "hello", v: 1, token, client: kind, ...(ChatClient.deltas ? { deltas: true } : {}) }) + "\n"));
+      s.on("connect", () => s.write(JSON.stringify({ t: "hello", v: 1, token, client: kind, ...(deltas ? { deltas: true } : {}) }) + "\n"));
     });
   }
 

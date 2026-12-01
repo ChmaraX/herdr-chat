@@ -100,7 +100,7 @@ images, the agent), `serve` claims the chat (`host/claim.ts`):
 ## Records: client → host
 
 ```jsonc
-{"t":"hello","v":1,"token":"…","client":"mod"|"cli"|"test"}
+{"t":"hello","v":1,"token":"…","client":"mod"|"cli"|"test","deltas":true}   // deltas: optional, see Deltas
 {"t":"req","id":"r1","op":"<op>", ...args}          // see Ops
 {"t":"ack"}                                        // WebSocket only: one per message read (see Transport)
 ```
@@ -126,21 +126,26 @@ images, the agent), `serve` claims the chat (`host/claim.ts`):
   1. Shallow-merge `state` into the client's `ChatState`. A key set to `null`
      clears it.
   2. Upsert each item by `id`: replace it whole if known, else append. New
-     items always come after existing ones in timeline order.
+     items always come after existing ones in timeline order. An item with
+     `"d": 1` is a delta (see Deltas): apply it to the known item instead.
   3. Drop the `remove` ids.
 - **Ordering:** before every `res`, the host flushes pending state and items, so
   an op's effects (e.g. `phase: "handoff"`) arrive before its `res`.
 - **Coalescing:** the host flushes changed items and state at most every
   50 ms. Changes to `phase`, `dialog`, `queue` and errors flush immediately.
-  An item is always sent whole (bounded, see Limits), never as a diff.
+  An item is sent whole (bounded, see Limits), except a streaming one to a
+  client that asked for deltas.
 
 ### Deltas
 
 A client that sends `deltas: true` in its `hello` gets a streaming assistant or thinking item it already has
 (from a snapshot or an earlier patch) in `upsert` as a delta instead of the whole item:
 `{ "id", "kind", "d": 1, … }`, with only the fields that changed; `text` that grew as `textAppend` (what was added);
-`blocks` as `blocksFrom: n` (the first `n` blocks are unchanged) and `blocks` (the rest); `unset: [fields]` for removed ones.
-Apply: `{ ...old, ...fields }`, then `text = old.text + textAppend`, `blocks = old.blocks.slice(0, n).concat(blocks)`, delete `unset`.
+`blocks` as `blocksFrom: n` (the first `n` blocks are unchanged) and `blocks` (the rest); when the markdown block at `n`
+only grew, `blockAppend` is what it gained and `blocks` starts after it; `unset: [fields]` for removed ones.
+Apply: `{ ...old, ...fields }`, then `text = old.text + textAppend`; `blocks = old.blocks.slice(0, n)`, plus
+`{type: "markdown", text: old.blocks[n].text + blockAppend}` with `blockAppend`, then `.concat(blocks)`
+(`blocks` without `blocksFrom`: the client had none, take them as they are); delete `unset`.
 A delta for an item the client lacks means it is out of step: resync. A snapshot resets what the host assumes the client has,
 so the next patch for a streaming item may carry it whole. A client without `deltas: true` always gets whole items.
 

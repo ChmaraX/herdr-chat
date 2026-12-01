@@ -103,9 +103,26 @@ class Client {
   /** The client asked for deltas (hello `deltas: true`). */
   deltas = false;
   /** Streaming items as this client last got them, to diff against. Cleared on every snapshot. */
-  sent = new Map<string, WireItem>();
+  private sent = new Map<string, WireItem>();
   constructor(peer: Peer) {
     this.peer = peer;
+  }
+  snapshot(snap: object): void {
+    this.sent.clear();
+    this.send({ t: "snapshot", seq: ++this.seq, ...snap });
+  }
+  patch(p: Patch): void {
+    this.send({ t: "patch", seq: ++this.seq, state: p.state, upsert: this.deltas ? this.asDeltas(p.upsert) : p.upsert, remove: p.remove });
+    for (const id of p.remove) this.sent.delete(id);
+  }
+  /** `upsert` for a client that takes deltas: a streaming item it already has goes as what changed. */
+  private asDeltas(upsert: WireItem[]): unknown[] {
+    return upsert.map((it) => {
+      const prev = this.sent.get(it.id);
+      if (deltaKind(it)) this.sent.set(it.id, it);
+      else this.sent.delete(it.id);
+      return prev && prev.kind === it.kind ? makeDelta(prev, it) : it;
+    });
   }
   send(rec: Record<string, unknown>): void {
     if (!this.peer.open) return;
@@ -259,31 +276,16 @@ export class ChatServer implements Sink {
   }
 
   private sendSnapshot(client: Client): void {
-    const snap = this.chat.snapshotData();
-    client.sent.clear();
-    client.send({ t: "snapshot", seq: ++client.seq, ...snap });
+    client.snapshot(this.chat.snapshotData());
   }
 
   // Sink
   patch(p: Patch): void {
-    for (const c of this.clients) c.send({ t: "patch", seq: ++c.seq, state: p.state, upsert: c.deltas ? this.deltas(c, p.upsert) : p.upsert, remove: p.remove });
-    for (const c of this.clients) for (const id of p.remove) c.sent.delete(id);
-  }
-  /** `upsert` for a client that takes deltas: a streaming item it already has goes as what changed. */
-  private deltas(c: Client, upsert: WireItem[]): unknown[] {
-    return upsert.map((it) => {
-      const prev = c.sent.get(it.id);
-      if (deltaKind(it as any)) c.sent.set(it.id, it);
-      else c.sent.delete(it.id);
-      return prev && prev.kind === it.kind ? makeDelta(prev, it) : it;
-    });
+    for (const c of this.clients) c.patch(p);
   }
   snapshot(): void {
     const snap = this.chat.snapshotData();
-    for (const c of this.clients) {
-      c.sent.clear();
-      c.send({ t: "snapshot", seq: ++c.seq, ...snap });
-    }
+    for (const c of this.clients) c.snapshot(snap);
   }
   toast(level: "info" | "warning" | "error", text: string): void {
     for (const c of this.clients) c.send({ t: "toast", level, text });
