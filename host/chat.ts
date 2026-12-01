@@ -1409,6 +1409,8 @@ export class Chat {
     // Extension statuses and widgets are UI state; they survive a session change like in the TUI.
     this.replaceTimeline(t);
     this.set({ usage: null, editorText: null, phase: "idle" });
+    // Another session: the last one's "done" (or error) isn't this one's.
+    this.terminalState("idle");
     this.refreshCommands();
     this.refreshStats();
   }
