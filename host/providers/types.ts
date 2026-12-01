@@ -209,6 +209,8 @@ export type NormalizedEvent = Common &
     | { type: "permission_mode"; mode: string | null }
     | { type: "capabilities"; capabilities: Partial<Capabilities> }
     | { type: "version"; version: string | null }
+    /** The agent's own commands changed since the core last read them (`commands()`): it reads them again. */
+    | { type: "commands_changed" }
     | { type: "compaction"; phase: "start"; reason: "manual" | "overflow" | "auto" }
     | { type: "compaction"; phase: "end"; outcome: "done" | "aborted" | "failed"; tokensBefore?: number; tokensAfter?: number; error?: string }
     | { type: "retry"; phase: "start"; attempt: number; maxAttempts: number | null; delayMs: number; error: string }
@@ -339,6 +341,7 @@ export interface ProviderAdapter {
    */
   readonly sessions: SessionSource;
   listModels(): Promise<AgentModel[]>;
+  /** Read at start and on a session change, and again on each `commands_changed`. */
   commands(): Promise<AgentCommand[]>;
   usage(): Promise<UsageInfo>;
   /**
