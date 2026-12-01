@@ -5,7 +5,8 @@
 //   is refused as omp refuses it ("Unknown ACP config option: thought_level");
 // - `available_commands_update` 50 ms after session/new answers (omp's ACP_BOOTSTRAP_RACE_GUARD_MS), not with it;
 // - `usage_update` at a turn's end with the session's spend, `cost: {amount, currency}`;
-// - its session a JSONL file, <agent dir>/sessions/<folder>/<time>_<id>.jsonl, written at the first prompt.
+// - its session a JSONL file, <agent dir>/sessions/<folder>/<time>_<id>.jsonl, written at session/new (omp's
+//   ensureOnDisk there keeps it resumable).
 // Prompts: "ECHO: x" answers "ok: x"; anything else streams a thought, a bash tool card and "Hello from omp".
 // It speaks ACP whatever its arguments (as fake-agy): a stand-in `omp` may pass `acp` on or not.
 import readline from "node:readline";
@@ -46,15 +47,13 @@ function configOptions() {
 const modes = () => ({ currentModeId: mode, availableModes: MODES });
 
 const folderOf = (cwd) => `-${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}`;
-function writeEntry(entry) {
-  if (!session.file) {
-    const dir = join(sessionsDir, folderOf(session.cwd));
-    mkdirSync(dir, { recursive: true });
-    session.file = join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${session.id}.jsonl`);
-    appendFileSync(session.file, JSON.stringify({ type: "session", version: 3, id: session.id, timestamp: new Date().toISOString(), cwd: session.cwd }) + "\n");
-  }
-  appendFileSync(session.file, JSON.stringify(entry) + "\n");
+function writeHeader() {
+  const dir = join(sessionsDir, folderOf(session.cwd));
+  mkdirSync(dir, { recursive: true });
+  session.file = join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${session.id}.jsonl`);
+  appendFileSync(session.file, JSON.stringify({ type: "session", version: 3, id: session.id, timestamp: new Date().toISOString(), cwd: session.cwd }) + "\n");
 }
+const writeEntry = (entry) => appendFileSync(session.file, JSON.stringify(entry) + "\n");
 
 function stored() {
   const out = [];
@@ -107,6 +106,7 @@ rl.on("line", (line) => {
     case "session/new": {
       const id = `019a${String(++seq).padStart(4, "0")}-fake-omp`;
       session = { id, cwd: p.cwd, file: null, cost: 0 };
+      writeHeader();
       reply(msg.id, { sessionId: id, configOptions: configOptions(), modes: modes() });
       return bootstrap(id);
     }

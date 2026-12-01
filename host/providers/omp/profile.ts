@@ -1,11 +1,11 @@
-// omp (oh-my-pi, `omp acp`): the shared ACP adapter (../acp/adapter.ts) with omp's own ways. Its sessions are
-// JSONL files under its agent dir (sessions.ts), written from the first message on; its TUI opens one with
+// omp (oh-my-pi, `omp acp`): its profile for the shared ACP adapter (../acp/adapter.ts), omp's own ways. Its
+// sessions are JSONL files under its agent dir (sessions.ts); `omp acp` writes a new one at session/new
+// (ensureOnDisk, so it stays resumable). Its TUI opens one with
 // `omp --resume <id>`; it reports the session's spend (`usage_update.cost`). Its thinking option's id is
 // `thinking` (category thought_level), its modes Default and Plan.
-import { AcpAdapter, type AcpProfile } from "../acp/adapter.ts";
+import type { AcpProfile } from "../acp/adapter.ts";
 import { OMP_TOOLS } from "./tools.ts";
-import { ompSessionIdOf, ompSessionPath } from "./sessions.ts";
-import type { AdapterOptions } from "../types.ts";
+import { ompSessionIdOf, ompSessionPaths } from "./sessions.ts";
 
 export const OMP_PROFILE: AcpProfile = {
   id: "omp",
@@ -18,13 +18,7 @@ export const OMP_PROFILE: AcpProfile = {
   ],
   thinkingLevels: [],
   cost: true,
-  sessionFile: ompSessionPath,
+  sessionFiles: ompSessionPaths,
   sessionIdOf: ompSessionIdOf,
   tuiArgs: (id) => ["--resume", id],
 };
-
-export class OmpAdapter extends AcpAdapter {
-  constructor(opts: AdapterOptions) {
-    super(opts, OMP_PROFILE);
-  }
-}

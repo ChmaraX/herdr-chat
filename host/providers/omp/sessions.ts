@@ -1,17 +1,25 @@
-// Where omp keeps its sessions: <agent dir>/sessions/<project folder>/<time>_<id>.jsonl, the agent dir being
-// $PI_CODING_AGENT_DIR, else ~/<$PI_CONFIG_DIR or .omp>/agent; on Linux and macOS, $XDG_DATA_HOME/omp/sessions once
-// `omp config migrate` made $XDG_DATA_HOME/omp (omp's packages/utils/src/dirs.ts). The project folder's name is
-// omp's own encoding of the cwd, so a session is found by its id, in any project folder, and a TUI's by the cwd in
-// its header (the first line: {"type":"session","id","cwd",…}).
+// Where omp keeps its sessions: <agent dir>/sessions/<project folder>/<time>_<id>.jsonl (omp's
+// packages/utils/src/dirs.ts). The project folder's name is omp's own encoding of the cwd, so a session is
+// found by its id, in any project folder, and a TUI's by the cwd in its header (the first line:
+// {"type":"session","id","cwd",…}).
 import { existsSync, openSync, readSync, closeSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
+import { OS } from "../../platform.ts";
 
+/**
+ * omp's agent dir, as omp resolves it from the same environment: $PI_CODING_AGENT_DIR (omp reads Pi's variable
+ * too, so where it is set the two share the dir), else ~/<$PI_CONFIG_DIR or .omp>/agent.
+ */
+export function ompAgentDir(env: NodeJS.ProcessEnv = process.env, home = env.HOME || homedir()): string {
+  return env.PI_CODING_AGENT_DIR || join(home, env.PI_CONFIG_DIR || ".omp", "agent");
+}
+
+/** Its sessions: under the agent dir, or $XDG_DATA_HOME/omp/sessions on Linux and macOS once `omp config migrate` made $XDG_DATA_HOME/omp. */
 export function ompSessionsDir(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.PI_CODING_AGENT_DIR) return join(env.PI_CODING_AGENT_DIR, "sessions");
-  const xdg = (process.platform === "linux" || process.platform === "darwin") && env.XDG_DATA_HOME ? join(env.XDG_DATA_HOME, "omp") : null;
+  const xdg = !env.PI_CODING_AGENT_DIR && (OS === "linux" || OS === "darwin") && env.XDG_DATA_HOME ? join(env.XDG_DATA_HOME, "omp") : null;
   if (xdg && existsSync(xdg)) return join(xdg, "sessions");
-  return join(env.HOME || homedir(), env.PI_CONFIG_DIR || ".omp", "agent", "sessions");
+  return join(ompAgentDir(env), "sessions");
 }
 
 /** The session id in a session file's name (`<time>_<id>.jsonl`), or the ref itself when it is a bare id. */
@@ -19,7 +27,8 @@ export function ompSessionIdOf(ref: string): string {
   return basename(ref).replace(/\.jsonl$/, "").replace(/^.*_/, "");
 }
 
-const isSessionFile = (name: string) => /^[^_]+_[^_]+\.jsonl$/.test(name);
+/** A session file's name: `<time>_<id>.jsonl`. */
+export const isSessionFile = (path: string) => /^[^_]+_[^_]+\.jsonl$/.test(basename(path));
 
 /** Every session file under the root: [path, mtime]. One folder deep, as omp keeps them. */
 export function ompSessionFiles(root = ompSessionsDir()): { path: string; mtime: number }[] {
@@ -47,9 +56,15 @@ export function ompSessionFiles(root = ompSessionsDir()): { path: string; mtime:
   return out;
 }
 
-/** A session's file by its id, null when omp has none on disk for it. */
-export function ompSessionPath(id: string): string | null {
-  return ompSessionFiles().find((s) => ompSessionIdOf(s.path) === id)?.path ?? null;
+/** The session files of these ids, in one walk of the sessions folder: an id with none on disk is left out. */
+export function ompSessionPaths(ids: string[]): Map<string, string> {
+  const want = new Set(ids);
+  const out = new Map<string, string>();
+  for (const s of ompSessionFiles()) {
+    const id = ompSessionIdOf(s.path);
+    if (want.has(id) && !out.has(id)) out.set(id, s.path);
+  }
+  return out;
 }
 
 /** A session file's header (its first line), null when it isn't one. */

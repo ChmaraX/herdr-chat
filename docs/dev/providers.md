@@ -76,7 +76,7 @@ These are refined after the Claude and Codex research.
 | `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan | yes: Default, Plan |
 | `extensionUi` (statuses, widgets) | yes | no | no | no | no |
 | `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | no / no | no / no |
-| `rename`, `fork` | yes | yes | yes | no | no (omp lists fork; not wired yet) |
+| `rename`, `fork` | yes | yes | yes | no | no (ACP's session/fork copies a whole session; /fork needs a message to fork before) |
 | `images` | per model | yes | per model | yes | yes |
 | `cost` | yes | yes | no (tokens only) | no (tokens only) | yes (`usage_update.cost`) |
 | `tui` | yes | yes | yes | yes (`agy --conversation <id>`) | yes (`omp --resume <id>`) |

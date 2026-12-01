@@ -125,6 +125,7 @@ test("tui-session: Antigravity by the conversation its process tree has open", {
 // - omp's other files under its agent dir (a log, a session's artifacts) taken for the session: "agent.log" below;
 // - another folder's newer session taken when none is open: "elsewhere";
 // - a session from before the TUI started taken (another omp's, done): "old";
+// - another live omp's session in the same folder taken, two writers on one file: two since it started, refused;
 // - none at all: a reason, not a guess.
 test("tui-session: omp by the session it has open, else the newest in its folder since it started", { skip: process.platform === "win32" && "no lsof on Windows" }, async (t) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "herdr-chat-omp-tui-")));
@@ -176,6 +177,8 @@ test("tui-session: omp by the session it has open, else the newest in its folder
       await new Promise((r) => setTimeout(r, 50));
       session("-elsewhere", "019a-elsewhere", join(home, "elsewhere"));
       assert.equal(ask_(tui.pid!).ok?.session, mine);
+      session("-repo", "019a-other-tui", cwd);
+      assert.match(ask_(tui.pid!).error!, /2 omp sessions in this folder since it started, maybe another omp's/);
     } finally {
       tui.kill();
     }
