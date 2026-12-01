@@ -62,6 +62,9 @@ Commit messages and PR titles use
 `fix(host): …` or `feat(chat): …`. CI checks PR titles, and the changelog and the
 version come from them.
 
+A PR's description and its before/after clips: see the
+[pull-request skill](.agents/skills/pull-request/SKILL.md).
+
 A change to the wire protocol changes the host and the mod together, and
 [docs/dev/protocol.md](docs/dev/protocol.md) with them.
 
