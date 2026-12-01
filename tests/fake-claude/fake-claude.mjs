@@ -677,6 +677,8 @@ async function control(rec) {
       if (init.delayMs) await sleep(init.delayMs);
       if (init.hang) return;
       if (init.fail) return fail(init.fail);
+      // As Claude Code under managed settings that disable bypass: it starts in default instead.
+      if (init.refuseBypass && permissionMode === "bypassPermissions") permissionMode = "default";
       if (replay?.init) return ok({ ...replay.init, current_permission_mode: permissionMode });
       return ok({ commands: COMMANDS, agents: [], models: MODELS, account: {}, pid: process.pid, claude_code_version: VERSION, current_permission_mode: permissionMode, session_state: "idle", capabilities: [] });
     }

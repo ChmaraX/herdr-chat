@@ -58,7 +58,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly name = "Claude Code";
   readonly tools = CLAUDE_TOOLS;
   readonly capabilities: Capabilities = {
-    steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES,
+    steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES, // per instance: the constructor sets it
     extensionUi: false, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true,
   };
   private opts: AdapterOptions;
@@ -110,7 +110,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     // Bypass is offered only to a user who opted in: their default is bypass, or their `claude.args` already
     // allow it; never when their settings disable it. The CLI then launches with ALLOW_BYPASS (start()).
     this.allowBypass = !s.bypassDisabled && (s.defaultMode === BYPASS.id || args.some((a) => BYPASS_FLAGS.includes(a)));
-    if (this.allowBypass) this.capabilities.permissionModes.push(BYPASS);
+    this.capabilities.permissionModes = this.allowBypass ? [...CLAUDE_PERMISSION_MODES, BYPASS] : [...CLAUDE_PERMISSION_MODES];
     // The user's default may be anything (even "auto"); pass it explicitly, and never a mode we don't offer.
     const want = s.defaultMode;
     this.permissionMode = want && this.capabilities.permissionModes.some((m) => m.id === want) ? want : "default";
