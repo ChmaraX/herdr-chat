@@ -39,12 +39,14 @@ export function agents(env: NodeJS.ProcessEnv, home = env.HOME || homedir()): Ag
   const claude = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
   const codex = env.CODEX_HOME || join(home, ".codex");
   const omp = ompAgentDir(env, home);
-  return [
+  const list: Agent[] = [
     { id: "pi", name: "Pi", dir: pi, file: join(pi, "AGENTS.md") },
     { id: "claude", name: "Claude Code", dir: claude, file: join(claude, "CLAUDE.md") },
     { id: "codex", name: "Codex", dir: codex, file: join(codex, "AGENTS.md") },
     { id: "omp", name: "omp", dir: omp, file: join(omp, "AGENTS.md") },
   ];
+  // One note per file: where $PI_CODING_AGENT_DIR is set, omp's file is Pi's.
+  return list.filter((a, i) => list.findIndex((b) => b.file === a.file) === i);
 }
 
 /** Where the block is: [start of the BEGIN line, end of the END line and its newline). */
