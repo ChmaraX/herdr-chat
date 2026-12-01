@@ -14,11 +14,12 @@
 //
 //   node install/instructions.ts install|uninstall <app home>
 //   (Pi: $PI_CODING_AGENT_DIR else ~/.pi/agent; Claude Code: $CLAUDE_CONFIG_DIR
-//   else ~/.claude; Codex: $CODEX_HOME else ~/.codex; omp: ~/<$PI_CONFIG_DIR or .omp>/agent, not
-//   $PI_CODING_AGENT_DIR, which is Pi's too)
+//   else ~/.claude; Codex: $CODEX_HOME else ~/.codex; omp: its agent dir, which omp also takes from
+//   $PI_CODING_AGENT_DIR: where that is set, Pi and omp share one AGENTS.md, and it gets one note)
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ompAgentDir } from "../host/providers/omp/sessions.ts";
 
 export const BEGIN = "<!-- herdr-chat:subagents begin -->";
 export const END = "<!-- herdr-chat:subagents end -->";
@@ -37,7 +38,7 @@ export function agents(env: NodeJS.ProcessEnv, home = env.HOME || homedir()): Ag
   const pi = env.PI_CODING_AGENT_DIR || join(home, ".pi", "agent");
   const claude = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
   const codex = env.CODEX_HOME || join(home, ".codex");
-  const omp = join(home, env.PI_CONFIG_DIR || ".omp", "agent");
+  const omp = ompAgentDir(env, home);
   return [
     { id: "pi", name: "Pi", dir: pi, file: join(pi, "AGENTS.md") },
     { id: "claude", name: "Claude Code", dir: claude, file: join(claude, "CLAUDE.md") },

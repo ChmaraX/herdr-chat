@@ -1,13 +1,13 @@
-// Antigravity (`agy acp`): the shared ACP adapter (../acp/adapter.ts) with agy's own ways. Its conversations are
+// Antigravity (`agy acp`): its profile for the shared ACP adapter (../acp/adapter.ts), agy's own ways. Its conversations are
 // SQLite files, <home>/.gemini/antigravity-cli/conversations/<id>.db, written at the first turn; its TUI opens one
 // with `agy --conversation <id>`; `agy acp` ignores the person's settings.json, so the adapter applies its default
 // model and mode.
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
-import { AcpAdapter, type AcpProfile } from "../acp/adapter.ts";
+import type { AcpProfile } from "../acp/adapter.ts";
 import { AGY_TOOLS } from "./tools.ts";
-import type { AdapterOptions, PermissionMode } from "../types.ts";
+import type { PermissionMode } from "../types.ts";
 
 export const AGY_PERMISSION_MODES: PermissionMode[] = [
   { id: "default", label: "Ask", description: "Ask before edits and commands, per your permission settings" },
@@ -48,14 +48,8 @@ export const AGY_PROFILE: AcpProfile = {
   permissionModes: AGY_PERMISSION_MODES,
   thinkingLevels: ["low", "medium", "high", "xhigh"],
   cost: false,
-  sessionFile: agySessionPath,
+  sessionFiles: (ids) => new Map(ids.map((id) => [id, agySessionPath(id)])),
   sessionIdOf: agySessionIdOf,
   tuiArgs: (id) => ["--conversation", id],
   defaults: () => readAgyUserSettings(),
 };
-
-export class AgyAdapter extends AcpAdapter {
-  constructor(opts: AdapterOptions) {
-    super(opts, AGY_PROFILE);
-  }
-}

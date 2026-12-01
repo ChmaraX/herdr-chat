@@ -50,9 +50,12 @@ export type AcpProfile = {
   thinkingLevels: string[];
   /** It reports the session's spend (`usage_update.cost`). */
   cost: boolean;
-  /** The file a session lives in (the chat's lock goes beside it), null while it has none on disk. */
-  sessionFile(id: string): string | null;
-  /** The session id of a ref from sessionFile or a /resume entry. */
+  /**
+   * The files sessions live in (the chat's lock goes beside one), by id, in one look: an id with none on disk
+   * isn't in the map.
+   */
+  sessionFiles(ids: string[]): Map<string, string>;
+  /** The session id of a ref from sessionFiles or a /resume entry. */
   sessionIdOf(ref: string): string;
   /** The agent's TUI on a session: its arguments after the command (`/tui`). */
   tuiArgs(id: string): string[];
@@ -109,8 +112,8 @@ export class AcpAdapter implements ProviderAdapter {
   private promptGen = 0;
   private aborting = false;
   /**
-   * The session's file is announced (the chat resumes and locks it). A new session's only from its first turn: an
-   * agent may write it no sooner (agy), or drop one nobody wrote to, so a restart before then starts a new one.
+   * The session's file is announced (the chat resumes and locks it). A new session's only from its first turn: agy
+   * writes it no sooner, and a restart before then starts a new session.
    */
   private fileShown = false;
   private replayBuffer: NormalizedEvent[] | null = null;
@@ -371,10 +374,14 @@ export class AcpAdapter implements ProviderAdapter {
     await this.applyUserDefaults();
   }
 
-  /** The session's file, once the agent has it on disk (an agent may write it only during the first turn). */
+  private sessionFile(id: string): string | null {
+    return this.profile.sessionFiles([id]).get(id) ?? null;
+  }
+
+  /** The session's file, at its first turn. */
   private showFile(): void {
     if (this.fileShown || !this.sessionId) return;
-    const file = this.profile.sessionFile(this.sessionId);
+    const file = this.sessionFile(this.sessionId);
     if (!file) return;
     this.fileShown = true;
     this.emit({ type: "session", file });
@@ -425,7 +432,7 @@ export class AcpAdapter implements ProviderAdapter {
       this.replayBuffer = null;
       this.loadedHistory = buffered;
       this.cost = null;
-      const file = this.profile.sessionFile(sid);
+      const file = this.sessionFile(sid);
       this.fileShown = file !== null;
       this.emit({ type: "session", id: sid, file, name });
       this.applySessionMeta(res);
@@ -595,7 +602,6 @@ export class AcpAdapter implements ProviderAdapter {
   /** The run's prompt answered (or failed): its turn ends and it settles. An abort wins over what the agent said. */
   private settle(proc: AcpProcess, gen: number, end: { stopReason: StopReason; usage?: Usage; error?: string }): void {
     if (this.proc !== proc || gen !== this.promptGen) return;
-    this.showFile(); // an agent that wrote the file only during the turn has it now
     const aborted = this.aborting;
     this.activePrompt = false;
     this.aborting = false;
@@ -638,16 +644,16 @@ export class AcpAdapter implements ProviderAdapter {
       const proc = this.require();
       const params: Rec = scope === "cwd" ? { cwd: this.opts.cwd } : {};
       const res = await proc.request("session/list", params, 15_000);
-      const raw = Array.isArray(res?.sessions) ? (res.sessions as Rec[]) : [];
+      const raw = (Array.isArray(res?.sessions) ? (res.sessions as Rec[]) : []).filter((s) => typeof s?.sessionId === "string");
+      const files = this.profile.sessionFiles(raw.map((s) => s.sessionId));
       return raw
-        .filter((s) => typeof s?.sessionId === "string")
         .map((s) => {
           const updatedAt = str(s.updatedAt);
           const modified = updatedAt ? Date.parse(updatedAt) || 0 : 0;
           const title = str(s.title) ?? null;
           this.titles.set(s.sessionId, title);
           return {
-            path: this.profile.sessionFile(s.sessionId) ?? s.sessionId,
+            path: files.get(s.sessionId) ?? s.sessionId,
             name: title,
             firstMessage: title ?? s.sessionId,
             modified,
