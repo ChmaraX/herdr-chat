@@ -10,6 +10,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { alpha, icon } from "./util.js";
 import { SPACE } from "./space.js";
+import { DoubleSpacePeriod } from "./period.js";
 
 export class QuestionsForm {
   constructor(questions, { onChange, focusComposer }) {
@@ -23,7 +24,11 @@ export class QuestionsForm {
       this.picked.set(q.id, new Set());
       if (!q.allowOther) return;
       const f = InputState.new({ placeholder: "Other…" });
-      f.on("change", (_e, cx) => this.otherChanged(q, cx));
+      const period = new DoubleSpacePeriod(null, f);
+      f.on("change", (_e, cx) => {
+        period.changed();
+        this.otherChanged(q, cx);
+      });
       f.on("focus", (_e, cx) => {
         this.otherFocus = q.id;
         this.cur = { q: qi, i: this.optionCount(q) };

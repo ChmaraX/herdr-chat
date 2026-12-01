@@ -267,6 +267,7 @@ fi
 . "$E2E/flows-v3.sh"
 . "$E2E/flows-fix1.sh"
 . "$E2E/flows-skills.sh"
+. "$E2E/flows-period.sh"
 . "$E2E/flows-keymap.sh"
 . "$E2E/flows-sockets.sh"
 . "$E2E/flows-stall.sh"
