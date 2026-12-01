@@ -34,7 +34,15 @@ export async function readConfig() {
       tui: list(a.tui),
     };
   };
-  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, agent };
+  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, agent,
+    keepAgentsOnClose: mine.keepAgentsOnClose === true };
+}
+
+// A host kept running without a pane (README "Configuration" keepAgentsOnClose): started with
+// herdr-chat.kept, it never gets a pane, so closing its chat's tab (which ends the tab's terminals,
+// hidden ones too) leaves it running. chat-agents lists it; its chat labels it with where it is open.
+export function isKept(t) {
+  return Boolean(t?.labels?.["herdr-chat.kept"]);
 }
 
 export async function readRegistry(chat) {
@@ -287,7 +295,9 @@ export class Connection {
       // labels yet: the app would adopt it as a visible pane. The chat adds
       // its pane, hidden, to the layout document, then labels it (main.js
       // keepHostHidden). --keep: the core keeps it, as adoption would.
-      "run", "--bg", "--json", "--keep", "--no-parent", "--cwd", this.o.cwd,
+      // keepAgentsOnClose: herdr-chat.kept, and it never gets a pane (isKept), nor --keep (a
+      // shell in its place after a core restart would be no host).
+      "run", "--bg", "--json", ...(cfg.keepAgentsOnClose ? ["--label", "herdr-chat.kept=1"] : ["--keep"]), "--no-parent", "--cwd", this.o.cwd,
       "--label", `herdr-chat.chat=${this.o.chat}`, "--label", "herdr-chat.role=host",
       "--", ...hostArgv(cfg, host, Object.entries(env).map(([k, v]) => `${k}=${v}`)), "serve", "--chat", this.o.chat, "--cwd", this.o.cwd, "--state-dir", stateDir(), "--app-home", appHome(), "--provider", provider,
       ...(session ? ["--session", session] : []),

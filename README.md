@@ -136,7 +136,8 @@ it; every key is optional):
   "pi":     { "command": "/path/to/pi", "args": ["--model", "anthropic/claude-sonnet-4-5"] },
   "claude": { "env": { "CLAUDE_CONFIG_DIR": "/path/to/config" } },
   "codex":  { "tui": ["my-wrapper", "codex"] },
-  "updates": { "check": false }
+  "updates": { "check": false },
+  "keepAgentsOnClose": true
 }
 ```
 
@@ -145,6 +146,14 @@ found), `args` (added to the agent's), `env`, and `tui` (the program `/tui`
 runs). A new chat picks up a change. `updates.check: false` stops the daily
 look for a new release (a release install only); `updates.feed` points it at
 another URL with GitHub's release JSON.
+
+`keepAgentsOnClose: true` keeps a chat's agent running when you close its
+tab (⌘W or the tab's ×): its row stays in the agents list, and a click on
+it opens the chat again, on the same agent. Right-click the row to end the
+agent. It applies to chats opened after you set it. The cost: such a chat's
+tab gets no Herdr status dot, toast or ⌘], because the agent has no pane
+there (its row in the agents list has its status). Off by default: closing
+the tab ends the agent, and `/resume` brings the session back.
 
 ## Limitations
 

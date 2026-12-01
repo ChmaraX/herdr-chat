@@ -45,8 +45,8 @@ Herdr tab
 |---|---|
 | `chat` | The chat itself. Only draws and sends ops; slow work goes through the host. Its keys: [`herdr-app/mods/chat/KEYS.md`](../../herdr-app/mods/chat/KEYS.md) |
 | `new-chat` | The launcher (⌘I) and the `new-chat.*` commands. An empty block of it floats in the layout, so those commands reach it. It also asks about updates: a new release, and restarting chats whose host is older than the install (protocol.md v3.5) |
-| `chat-agents` | An install-time copy of Herdr's agents list: a click on a chat sub-agent opens its chat |
-| `chat-menu` | An install-time copy of Herdr's right-click menu: Open as chat, Continue as chat |
+| `chat-agents` | An install-time copy of Herdr's agents list: a click on a chat sub-agent opens its chat; kept chats (`keepAgentsOnClose`) get rows |
+| `chat-menu` | An install-time copy of Herdr's right-click menu: Open as chat, Continue as chat; a kept chat's Open chat and End agent |
 
 A mod can't import another, and Herdr restores its shipped mods on every
 start, so `chat-agents` and `chat-menu` are copies made by
@@ -67,6 +67,21 @@ Closing the chat's pane closes the tab: the host watches the layout document
 on herdr-core's event stream and, once its chat's pane is gone, closes its
 own pane and exits ([`host/panewatch.ts`](../../host/panewatch.ts)).
 Quitting the app doesn't change the document, so the host keeps running.
+
+### A kept host (`keepAgentsOnClose`)
+
+Closing a tab ends every terminal in it, hidden panes too (Herdr's
+`tab.close`), and Herdr lists as agents only terminals with a pane. So a host
+that outlives its chat's tab can't have a pane at all. With
+`keepAgentsOnClose` in settings.json the chat starts its host labeled
+`herdr-chat.kept` and never gives it one: no hidden pane, no `herdr.*`
+labels, no pane watch, and neither the orphan sweep nor `healHost` touches it.
+The chat labels it with where it's open (`herdr-chat.space/tab/pane`).
+`chat-agents` lists it like an agent (its status is the host's own report),
+and its row's click focuses that pane, or opens the chat in a new tab once the
+tab is gone; a chat view attaches to the running host as on any reopen. Its
+right-click is chat-menu's Open chat and End agent. The cost: the chat's tab
+has no Herdr status, toasts or `cmd-]`; the row in the list has them.
 
 ## Sub-agent chats
 

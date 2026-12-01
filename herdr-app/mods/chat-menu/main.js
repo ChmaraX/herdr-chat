@@ -2,7 +2,8 @@
 // copied at install time) with two items on top for a terminal that is a
 // sub-agent's chat host (labeled herdr-chat.chat by bin/herdr-chat-subagent): Open
 // as chat (the chat dialog, in place of the Rust peek that shows its
-// transcript) and Open as a chat tab. For an agent's TUI (Pi, Claude Code,
+// transcript) and Open as a chat tab. For a chat kept running without a pane
+// (herdr-chat.kept; chat-agents opens this menu on its row): Open chat and End agent. For an agent's TUI (Pi, Claude Code,
 // Codex or Antigravity, idle or done), a sub-agent or a top-level TUI in its own pane:
 // Continue as chat, which hands it over to a chat on its session (new-chat's
 // continueAsChat, run by the layout's always-shown new-chat copy, since this
@@ -22,7 +23,7 @@ function chatOf(p) {
   if (p?.tab !== "pane") return null;
   const t = terminals().find((x) => x.address === p.target?.terminal);
   const chat = t?.labels?.["herdr-chat.chat"];
-  return chat && t.state === "live" ? { chat, address: t.address, provider: t.labels["herdr-chat.provider"] ?? null } : null;
+  return chat && t.state === "live" ? { chat, address: t.address, provider: t.labels["herdr-chat.provider"] ?? null, kept: Boolean(t.labels["herdr-chat.kept"]) } : null;
 }
 
 // Windows (as new-chat's WIN).
@@ -90,6 +91,12 @@ export default class ChatMenu extends Menu {
 
   chatItems(c) {
     const base = { chat: c.chat, ...(c.provider ? { provider: c.provider } : {}) };
+    // A chat kept running without a pane (keepAgentsOnClose, its row in chat-agents): open it (as its row's
+    // click does), or end its agent (its host; the session is kept, /resume finds it).
+    if (c.kept) return [
+      ["Open chat", () => run(`chat-agents.open:${c.address}`)],
+      ["End agent", () => run("terminal.kill", { terminal: c.address })],
+    ];
     return [
       ["Open as chat", () => openOverlay({ mod: "chat", kind: "dialog", width: 0.8, height: 0.8, props: { ...base, peek: c.address } })],
       // The chat opens as the peek dialog, whose header has ↗ Open as tab (the parent's space, the host left under its parent).

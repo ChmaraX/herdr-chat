@@ -108,8 +108,10 @@ test("layout: Herdr's own layout on screen: the person's one copy is edited, nev
   assert.equal(JSON.parse(read(bare, "main")).terminal_menu, undefined);
 });
 
-test("mods: the agents copy is installed only while a sub-agent row's click goes through peek()", () => {
-  const shipped = (rowClick: string) => `import { View } from "gpui-kit";
+test("mods: the agents copy is installed only while a sub-agent row's click goes through peek(), its list and rows rewritten for kept chats", () => {
+  const LIST = "    let list = agents();\n    list = list.filter((a) => a);";
+  const ROW = `    const row = (a) => h_flex().id(a.address).on_click(() => run("pane.focus", { pane: a.pane })).child("z");`;
+  const shipped = (rowClick: string, list = LIST, row = ROW) => `import { View } from "gpui-kit";
 export default class Agents extends View {
   peek(addr) {
     run("terminal.peek", { terminal: addr });
@@ -121,11 +123,27 @@ export default class Agents extends View {
   }
 
   render(cx) {
-    return div();
+${list}
+${row}
+    return div().children(list.map(row));
   }
 }
 `;
   assert.equal(agentsBase(shipped(".on_click(() => this.peek(k.address))")).ok, true);
+  // The copy reads its agents (kept chats too) through this.agents(), and an agent row's click and
+  // right-click go through this.open(a) and this.rowMenu(a, cx): chat-agents' overrides.
+  const rewritten = (agentsBase(shipped(".on_click(() => this.peek(k.address))")) as { base: string }).base;
+  assert.match(rewritten, /let list = this\.agents\(\);/);
+  assert.doesNotMatch(rewritten, /let list = agents\(\);/);
+  assert.match(rewritten, /\.on_click\(\(\) => this\.open\(a\)\)\.on_mouse_down\("right", \(_e, cx\) => this\.rowMenu\(a, cx\)\)/);
+  assert.doesNotMatch(rewritten, /pane\.focus", \{ pane: a\.pane \}/);
+  // A list whose shape changed: no copy, with why (a kept chat would have no row, or a row that can't open it).
+  const noList = agentsBase(shipped(".on_click(() => this.peek(k.address))", "    let list = visibleAgents();"));
+  assert.equal(noList.ok, false);
+  assert.match((noList as { why: string }).why, /let list = agents\(\);/);
+  const noRow = agentsBase(shipped(".on_click(() => this.peek(k.address))", LIST, `    const row = (a) => h_flex().on_click(() => run("agent.focus", { terminal: a.address }));`));
+  assert.equal(noRow.ok, false);
+  assert.match((noRow as { why: string }).why, /pane\.focus/);
   assert.equal(agentsBase(shipped(`.on_click(() => (this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))`)).ok, true, "0.1.14's row");
   const inline = agentsBase(shipped(`.on_click(() => run("terminal.peek", { terminal: k.address }))`));
   assert.equal(inline.ok, false);

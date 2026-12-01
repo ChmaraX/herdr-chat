@@ -33,7 +33,7 @@ import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
-import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
+import { Connection, NotTaken, isKept, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
@@ -348,6 +348,7 @@ export default class HerdrChat extends View {
       if (this.healHost(cx)) changed = true;
       if (this.updateTick(shown, cx)) changed = true;
       this.keepHostHidden(me, cx);
+      this.labelKept(cx);
       if (this.redirectFocus(cx)) changed = true;
     }
     if (shown) this.markSeen(me, cx);
@@ -435,6 +436,7 @@ export default class HerdrChat extends View {
     }
     const term = this.conn.hostTerminal();
     if (term?.parent) return false; // a sub-agent is its parent's: never restarted from here
+    if (isKept(term)) return false; // a kept host has no pane, in any tab: it's never in the wrong one
     const label = term?.labels?.["herdr.tab"];
     const docTab = this.hide?.terminal === term?.address ? this.hide?.tab : null;
     const tab = label || docTab;
@@ -500,7 +502,7 @@ export default class HerdrChat extends View {
   // doesn't stick, the pane is resized to 0 px instead (fallbackHide).
   keepHostHidden(me, cx) {
     const term = this.conn.hostTerminal();
-    if (!me || !term || this.placeFrom !== "doc" || !this.place) return;
+    if (!me || !term || this.placeFrom !== "doc" || !this.place || isKept(term)) return;
     let h = this.hide;
     if (h?.terminal !== term.address) {
       h = this.hide = { terminal: term.address, at: Date.now(), pane: null, tab: null, hidden: null, checkedAt: 0, writes: [], errors: 0, stale: true };
@@ -669,6 +671,25 @@ export default class HerdrChat extends View {
     return true;
   }
 
+  // A kept host (connection.js isKept) has no pane, so Herdr knows nothing of where its chat is:
+  // the chat labels it with its place (herdr-chat.space/tab/pane, never herdr.*, which the app would
+  // adopt as a pane), for chat-agents (the row's space, and a click on it comes to this pane). Once the
+  // tab closes the labels name a pane that's gone: chat-agents then opens the chat in a new tab.
+  labelKept(cx) {
+    const term = this.conn.hostTerminal();
+    if (!isKept(term) || !this.place) return;
+    const { space, tab, pane } = this.place;
+    const l = term.labels ?? {};
+    const key = `${term.address}:${space}:${tab}:${pane}`;
+    if ((l["herdr-chat.space"] === space && l["herdr-chat.tab"] === tab && l["herdr-chat.pane"] === pane) || this.keptLabeled === key) return;
+    this.keptLabeled = key;
+    cx.spawn(async () => {
+      const r = await hc(["label", term.address, `herdr-chat.space=${space}`, `herdr-chat.tab=${tab}`, `herdr-chat.pane=${pane}`]);
+      if (r.code !== 0) { this.keptLabeled = null; this.log(`hc label ${term.address}: ${(r.stderr || r.stdout).trim()}`); }
+      else this.log(`kept host ${term.address}: labeled for pane ${pane}`);
+    });
+  }
+
   // Herdr marks an agent seen only when its terminal is drawn, and the host
   // never is: while the person looks at the chat (the window active, its tab
   // shown), the host's turn is labeled seen (herdr.seen, shared by every
@@ -688,7 +709,8 @@ export default class HerdrChat extends View {
   // A host terminal that shouldn't run, ended once two checks 30 s apart agree:
   // - an orphan: its chat has no pane any more, and it didn't end itself
   //   (host/panewatch.ts): a host from before that, one whose chat's pane closed
-  //   before it ever saw it (never armed), one whose watch couldn't reach the core;
+  //   before it ever saw it (never armed), one whose watch couldn't reach the core.
+  //   A kept host (isKept) is none: it runs on without its chat's pane by design;
   // - a duplicate: a second host of a chat whose registry names another live
   //   host (from before a host refused to be a chat's second, host/claim.ts);
   // - the shell herdr-core restored in a host's place.
@@ -710,7 +732,7 @@ export default class HerdrChat extends View {
         if (runsHost(t) && (t.parent || t.labels?.["herdr-chat.role"] !== "host")) continue;
         let why = null;
         if (!runsHost(t)) why = `${t.address} is a shell restored in chat ${chat}'s host's place`;
-        else if (!chats.has(chat)) why = `orphan host ${t.address} (chat ${chat} has no pane)`;
+        else if (!chats.has(chat)) why = isKept(t) ? null : `orphan host ${t.address} (chat ${chat} has no pane)`;
         else {
           if (!registries.has(chat)) registries.set(chat, await readRegistry(chat));
           const host = registeredHost(registries.get(chat));
@@ -1967,7 +1989,8 @@ export default class HerdrChat extends View {
     }
     // The chat's pane closed alone leaves the host's hidden pane, a tab that
     // shows nothing. The host watches for that itself (host/panewatch.ts): it
-    // closes its pane, and the tab with it.
+    // closes its pane, and the tab with it. A kept host (isKept) has no pane and
+    // runs on: its row in chat-agents opens the chat again.
     this.conn?.close();
   }
 
@@ -2089,7 +2112,7 @@ export default class HerdrChat extends View {
       hideError: this.hide?.error ?? null, widths: this.widths ?? [],
       hostAgent: ((a) => (a ? { pane: a.pane, tab: a.tab, status: a.status, pinned: a.pinned } : null))(host && agents().find((x) => x.address === host.address)),
       windowActive: Boolean(appWindow()?.active), tabStatus: spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me?.tab)?.status ?? null, fallback: this.fallback, redirects: this.redirects ?? 0, redirectsFromRender: this.redirectsFromRender ?? 0, seenSent: this.seenSent ?? null,
-      hostTab: host?.labels?.["herdr.tab"] ?? null, tabPanes: panes().filter((p) => p.tab === me?.tab).map((p) => ({ pane: p.pane, terminal: p.terminal, mod: p.mod ?? null })),
+      hostTab: host?.labels?.["herdr.tab"] ?? null, hostKept: isKept(host), tabPanes: panes().filter((p) => p.tab === me?.tab).map((p) => ({ pane: p.pane, terminal: p.terminal, mod: p.mod ?? null })),
       shortcuts: this.keysReady ? shortcuts() : null, keyErrors: keyErrors, lastShortcut: this.lastShortcut ?? null, lastNewChat: this.lastNewChat ?? null,
       reports: this.store.items.filter((it) => it.kind === "user" && isReport(it)).map((it) => it.id),
       place: this.place, zoomed: me?.zoomed ?? null, zoomedPane: panes().find((p) => p.tab === me?.tab && p.zoomed)?.pane ?? null, paneTitle: me?.title ?? null, name: this.displayName(),

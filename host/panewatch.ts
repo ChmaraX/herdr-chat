@@ -9,8 +9,9 @@
 // on, and the chat reattaches when the app starts again.
 //
 // Never armed: a sub-agent's host (a parent, or not role=host: it has no pane
-// by design) and a host that never saw its chat's pane (the mod's
-// sweepOrphans covers that one).
+// by design), a kept host (herdr-chat.kept, README "Configuration"
+// keepAgentsOnClose: it has no pane either, and outlives its chat's tab), and a
+// host that never saw its chat's pane (the mod's sweepOrphans covers that one).
 
 import { execFile } from "node:child_process";
 import { IS_WIN } from "./platform.ts";
@@ -159,8 +160,9 @@ export class PaneWatch {
     if (m.id === 2) {
       if (m.error) return this.o.log(`pane watch: events.subscribe failed: ${JSON.stringify(m.error)}`);
       const me = m.result?.terminals?.find((t) => t.address === this.o.terminal);
-      if (!me || me.parent || me.labels?.["herdr-chat.role"] !== "host") {
-        this.o.log(`pane watch: ${me ? "a sub-agent's host (no pane of its own)" : `no terminal ${this.o.terminal} in the core`}: off`);
+      if (!me || me.parent || me.labels?.["herdr-chat.role"] !== "host" || me.labels?.["herdr-chat.kept"]) {
+        const why = !me ? `no terminal ${this.o.terminal} in the core` : me.labels?.["herdr-chat.kept"] ? "a kept host (it outlives its chat's pane)" : "a sub-agent's host (no pane of its own)";
+        this.o.log(`pane watch: ${why}: off`);
         return this.stop();
       }
       // The mod's close() leaves the host to this.
