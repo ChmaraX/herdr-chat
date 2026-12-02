@@ -12,7 +12,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, relTime, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
-import { blocks, copyButton, diffView, outputBox, prose, textDiff } from "./rich.js";
+import { blocks, copyButton, diffView, markdown, outputBox, prose, textDiff } from "./rich.js";
 import { cardLive, defaultOpen, groupCards, groupSummary } from "./rows.js";
 import { SPACE } from "./space.js";
 
@@ -109,6 +109,8 @@ function user(it, c) {
   const from = it.from ?? env.from;
   const text = env.from ? env.text : it.text;
   if (from) return report(it, from, text, c); // an `hc send` report (external, or queued first)
+  // A long message an extension pushed in (a subagent's hand-back): the folded card, not a bubble thousands of px tall.
+  if (it.source === "extension" && isLongReport(text)) return report(it, "an extension", text, c);
   const tags = [];
   if (from) tags.push(h_flex().gap(4).items_center().child(icon("message", 11)).child(`from ${from}`));
   else if (it.source === "external") tags.push(div().child("from outside"));
@@ -161,10 +163,11 @@ function skillPill(it, s, i, c) {
 // left-aligned like the agent's side, a card headed "↩ from t7 review", the body as
 // markdown, folded to its first lines when long (a click on the header or "Show all" opens it).
 const REPORT_LINES = 10;
+const isLongReport = (text) => (text ?? "").split("\n").length > REPORT_LINES + 2 || (text ?? "").length > 1200;
 function report(it, from, text, c) {
   const t = c.t;
   const lines = (text ?? "").split("\n");
-  const long = lines.length > REPORT_LINES + 2 || (text ?? "").length > 1200;
+  const long = isLongReport(text);
   const open = !long || c.expanded.has(`report:${it.id}`);
   const shown = open ? text : lines.slice(0, REPORT_LINES).join("\n").slice(0, 1000).trimEnd() + "\n\n…";
   // Its actions sit in the header (a click there doesn't fold the card): no row under it.
@@ -180,7 +183,8 @@ function report(it, from, text, c) {
         .when(long, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
           .child(open ? "Fold" : plural(lines.length, "line")).child(icon(open ? "chevron-up" : "chevron-down", 11)))))
       .child(div().border_t_1().border_color(c.line).px(12).py(8).text_size(13.5).line_height("20px")
-        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, shown || " ")))
+        // One TextView per paragraph, like an answer: a single one thousands of px tall flickers while it scrolls.
+        .child(markdown(`rp-${it.id}-${open ? 1 : 0}`, shown || " ")))
       .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(11.5).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)).child("Show all"))));
 }
