@@ -108,9 +108,18 @@ test("layout: Herdr's own layout on screen: the person's one copy is edited, nev
   assert.equal(JSON.parse(read(bare, "main")).terminal_menu, undefined);
 });
 
+// The shape of 0.1.14–0.1.20's render(): agents() goes to track(), then the rows read a.focused.
+const AGENTS_RENDER = `    let list = agents();
+    const now = Date.now();
+    this.track(list, now);
+    const row = (a) => h_flex().when(a.focused, (el) => el.bg(t.selected));
+    return v_flex().children(list.map(row));`;
+
 test("mods: the agents copy is installed only while a sub-agent row's click goes through peek()", () => {
   const shipped = (rowClick: string) => `import { View } from "gpui-kit";
 export default class Agents extends View {
+  track(list, now) {}
+
   peek(addr) {
     run("terminal.peek", { terminal: addr });
   }
@@ -121,7 +130,7 @@ export default class Agents extends View {
   }
 
   render(cx) {
-    return div();
+${AGENTS_RENDER}
   }
 }
 `;
@@ -142,6 +151,37 @@ export default class Agents extends View {
   assert.equal(r["chat-menu"], "ok");
   assert.ok(!existsSync(join(dir, "stage", "chat-agents", "agents-base.js")));
   assert.ok(existsSync(join(dir, "stage", "chat-menu", "menu-base.js")));
+});
+
+test("mods: the agents copy is installed only while its rows highlight from the list render() hands track()", () => {
+  const shipped = (render: string) => `import { View } from "gpui-kit";
+export default class Agents extends View {
+  track(list, now) {}
+
+  peek(addr) {
+    run("terminal.peek", { terminal: addr });
+  }
+
+  subRow(t, s) {
+    return h_flex().on_click(() => this.peek(s.t.address));
+  }
+
+  render(cx) {
+${render}
+  }
+}
+`;
+  assert.equal(agentsBase(shipped(AGENTS_RENDER)).ok, true);
+  const why = (render: string) => {
+    const r = agentsBase(shipped(render));
+    assert.equal(r.ok, false);
+    return (r as { why: string }).why;
+  };
+  // track() gets a copy, or no list at all: marking it wouldn't reach the rows.
+  assert.match(why(AGENTS_RENDER.replace("this.track(list, now)", "this.track([...list], now)")), /no longer hands agents\(\) to this\.track/);
+  assert.match(why(AGENTS_RENDER.replace("this.track(list, now);", "")), /no longer hands agents\(\) to this\.track/);
+  // The rows highlight from something else (focused().agent, say).
+  assert.match(why(AGENTS_RENDER.replace("a.focused", "a.address === shown")), /no longer highlight from a\.focused/);
 });
 
 // --- keys: install/keys.ts ------------------------------------------------------------

@@ -160,6 +160,9 @@ another URL with GitHub's release JSON.
   no chance to say goodbye.
 - **Run the install again after a Herdr update.** The agents list and the
   right-click menu are copies of Herdr's, made at install time.
+- **Only herdr-chat's agents list highlights the chat you're in.** Herdr's own
+  list and other sidebars don't: Herdr has no way for a chat's pane to stand
+  for its agent's terminal.
 - **Continue as chat on Codex guesses the session** when Codex runs on its
   shared daemon (the default): the newest session in that folder. With
   `codex --no-daemon` it's exact.

@@ -1,16 +1,18 @@
 // chat-agents: Herdr's agents list with one change. A sub-agent that is a chat
 // host (bin/herdr-chat-subagent labels its terminal herdr-chat.chat) opens as the chat,
 // in a dialog where and as large as the peek opens (0.8 × 0.8, dimmed, a click
-// beside it closes it), instead of its TUI peek. Every other row, and every
-// other sub-agent, is the shipped list's.
+// beside it closes it), instead of its TUI peek. And a chat's agent shows as
+// focused while its chat has the keyboard (track() below). Every other row, and
+// every other sub-agent, is the shipped list's.
 //
 // agents-base.js is the shipped mods/agents/main.js, copied at install time
 // (a mod may import only files in its own folder): install/mods.ts checks that
 // it still defines peek() and that a sub-agent row's click goes through it,
+// and that render() hands agents() to track() before its rows read a.focused,
 // else it installs nothing. The layout's agents slot points here (install.sh).
 
 import Agents from "./agents-base.js";
-import { closeOverlay, nextCommand, openOverlay, props, run, terminals } from "herdr";
+import { closeOverlay, focused, nextCommand, openOverlay, panes, props, run, terminals } from "herdr";
 
 let shown = null; // the chat dialog this list opened last
 
@@ -42,5 +44,21 @@ export default class ChatAgents extends Agents {
 
   peek(addr) {
     if (!openChatPeek(addr)) super.peek(addr);
+  }
+
+  // Herdr marks an agent focused only while its own pane is, and a chat's host
+  // pane is hidden: the person types in the chat's pane. So while a chat pane
+  // has the keyboard, the chat host of its tab is marked focused, in this
+  // render's copy of agents(); the rows then draw it as for any focused agent.
+  // Two chats in one tab: neither (panes() doesn't say which chat a pane is).
+  // track() is the one call render() makes with the list before any row reads it.
+  track(list, now) {
+    const f = focused();
+    if (f?.pane && panes().find((p) => p.pane === f.pane)?.mod === "chat") {
+      const chats = new Set(terminals().filter((t) => t.labels?.["herdr-chat.chat"]).map((t) => t.address));
+      const hosts = list.filter((a) => a.tab === f.tab && chats.has(a.address));
+      if (hosts.length === 1) hosts[0].focused = true;
+    }
+    super.track(list, now);
   }
 }

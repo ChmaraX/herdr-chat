@@ -26,7 +26,8 @@ function methodBody(src: string, name: string): string | null {
   return next ? rest.slice(0, next.index) : rest;
 }
 
-/** The agents list: a sub-agent row's click must go through `peek(addr)`, the one method chat-agents overrides. */
+/** The agents list: a sub-agent row's click must go through `peek(addr)`, and render() must hand agents() to
+ *  `track(list, now)` before its rows read `a.focused`: the two methods chat-agents overrides. */
 export function agentsBase(src: string): Base {
   if (!DEFAULT_VIEW.test(src)) return { ok: false, why: "mods/agents/main.js has no `export default class … extends View`" };
   const peek = methodBody(src, "peek");
@@ -36,6 +37,13 @@ export function agentsBase(src: string): Base {
   if (row === null) return { ok: false, why: "mods/agents/main.js has no subRow() (the sub-agent rows)" };
   // Herdr 0.1.14: a row in a pane focuses it, any other still peeks (a chat's sub-agent has no pane).
   if (!/on_click\([^)]*\)\s*=>[^\n]*this\.peek\(/.test(row)) return { ok: false, why: "a sub-agent row's click no longer calls this.peek(): the chat override would never run" };
+  if (methodBody(src, "track") === null) return { ok: false, why: "mods/agents/main.js defines no track(list, now) method" };
+  const render = methodBody(src, "render");
+  if (render === null) return { ok: false, why: "mods/agents/main.js has no render()" };
+  // chat-agents marks a chat's agent focused in the list track() gets: the rows must read that list's a.focused.
+  const handed = /\blet list = agents\(\);[^]*?\n\s*this\.track\(list, /.exec(render);
+  if (!handed) return { ok: false, why: "mods/agents/main.js's render() no longer hands agents() to this.track(list, …): a chat's agent couldn't show as focused" };
+  if (!/\.when\(a\.focused,/.test(render.slice(handed.index + handed[0].length))) return { ok: false, why: "mods/agents/main.js's rows no longer highlight from a.focused: a chat's agent couldn't show as focused" };
   return { ok: true, base: HEADER("mods/agents/main.js") + src };
 }
 
