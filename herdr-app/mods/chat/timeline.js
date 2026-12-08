@@ -142,7 +142,8 @@ export class Timeline {
       // A row above the viewport changed size: keep the view still. The rows
       // after it move by as much, so their offsets (a prepend's anchor) do too.
       const off = this.offsets.get(it.id);
-      if (!this.sticky && off !== undefined && off < this.top) {
+      // Only when the whole row is above the view: one that reaches into it grows downward (its text stays put).
+      if (!this.sticky && off !== undefined && off + was <= this.top) {
         this.top += h - was;
         for (const [id, o] of this.offsets) if (o > off) this.offsets.set(id, o + h - was);
       }
