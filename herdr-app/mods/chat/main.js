@@ -2314,7 +2314,9 @@ export default class HerdrChat extends View {
         .when(!this.timeline.sticky, (e) => e.child(div().absolute().bottom(0).left(0).right(0).h(16).bg(alpha(t.background, 0.92)))))
       // ↓ Latest sits on the timeline's bottom edge, over the gap above the composer, not the text.
       // pt: room between the last output and the composer (feedback row 5)
-      .child(div().relative().flex_none().pt(20).pb(6).child(this.column(bottom))
+      // It shrinks to the chat's height when a dialog card is taller than that (many questions, long
+      // options): the card's list scrolls (dialogs.js), and its Submit and the composer stay on screen.
+      .child(div().relative().flex_shrink_1().min_h(0).flex().flex_col().pt(20).pb(6).child(this.column(bottom).min_h(0))
         .when(!this.timeline.sticky, (e) => e.child(div().absolute().top(-14).left(0).right(0).flex().justify_center()
           .child(h_flex().id("latest").h(26).px(11).gap(6).items_center()
             .rounded(13).bg(t.popover).border_1().border_color(t.input).text_size(12).text_color(t.foreground).cursor_pointer().shadow_md()

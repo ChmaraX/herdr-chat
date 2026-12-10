@@ -81,14 +81,16 @@ export class DialogCard {
       .hover((s) => s.opacity(0.88)).on_click(fn).child(label);
     let body;
     if (d.method === "permission") return this.permissionView(d, pending, t, answer, c, btn);
-    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer));
+    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer, d.id));
     if (d.method === "select") {
-      body = v_flex().gap(4).children((d.options ?? []).map((o, i) => h_flex().id(`dlg-opt-${i}`).min_h(30).px(10).py(5).gap(8).items_center()
+      // The options scroll when they don't fit the chat; the hint stays under them.
+      const options = v_flex().id(`dlg-options-${d.id}`).min_h(0).overflow_y_scroll().gap(4).children((d.options ?? []).map((o, i) => h_flex().id(`dlg-opt-${i}`).flex_none().min_h(30).px(10).py(5).gap(8).items_center()
         .rounded(7).border_1().border_color(i === this.sel ? t.accent : t.border).bg(t.background).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => answer("value", o, cx))
         .child(div().flex_none().w(16).text_size(11).text_color(t.dim).child(i < 9 ? String(i + 1) : ""))
-        .child(div().flex_1().text_size(12.5).text_color(t.foreground).child(o))))
-        .child(div().text_size(11).text_color(t.dim).child("↑↓ choose · Enter pick (with the composer empty)"));
+        .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).child(o))));
+      body = v_flex().min_h(0).gap(4).child(options)
+        .child(div().flex_none().text_size(11).text_color(t.dim).child("↑↓ choose · Enter pick (with the composer empty)"));
     } else if (d.method === "confirm") {
       body = h_flex().gap(8).child(btn("dlg-yes", "Yes", this.sel === 0, (_e, cx) => answer("confirm", true, cx)))
         .child(btn("dlg-no", "No", this.sel === 1, (_e, cx) => answer("confirm", false, cx)))
@@ -111,8 +113,8 @@ export class DialogCard {
     // own options.
     const [head, ...rest] = String(d.title ?? "").split("\n");
     const more = rest.join("\n").trim();
-    return v_flex().gap(8).p(12).rounded(10).border_1().border_color(t.blocked).bg(t.popover)
-      .child(h_flex().gap(8).items_center()
+    return v_flex().min_h(0).gap(8).p(12).rounded(10).border_1().border_color(t.blocked).bg(t.popover)
+      .child(h_flex().flex_none().gap(8).items_center()
         .child(icon("alert", 13).text_color(t.blocked))
         .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground).truncate().child(head))
         .when(pending > 1, (e) => e.child(div().text_size(11).text_color(t.dim).child(`${pending - 1} more waiting`)))
@@ -127,8 +129,8 @@ export class DialogCard {
 
   frame(d, pending, t, answer, iconName, cancelLabel) {
     const left = d.timeoutAt ? Math.max(0, Math.round((d.timeoutAt - Date.now()) / 1000)) : null;
-    return v_flex().gap(SPACE.block).p(12).rounded(14).border_1().border_color(alpha(t.blocked, 0.7)).bg(t.popover).shadow_md()
-      .child(h_flex().gap(8).items_center()
+    return v_flex().min_h(0).gap(SPACE.block).p(12).rounded(14).border_1().border_color(alpha(t.blocked, 0.7)).bg(t.popover).shadow_md()
+      .child(h_flex().flex_none().gap(8).items_center()
         .child(icon(iconName, 14).text_color(t.blocked))
         .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground).child(d.title || "The agent asks"))
         .when(pending > 1, (e) => e.child(div().text_size(11).text_color(t.dim).child(`${pending - 1} more waiting`)))
