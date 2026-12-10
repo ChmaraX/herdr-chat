@@ -168,6 +168,8 @@ export class CodexAdapter implements ProviderAdapter {
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: [], permissions: true, permissionModes: CODEX_PERMISSION_MODES,
     extensionUi: false, compact: true, compactInstructions: false, rename: true, fork: true, images: true, cost: false, tui: true,
+    // OpenAI's cache is automatic, with no fixed lifetime (minutes, up to an hour): nothing to count down.
+    promptCacheTtlMs: null,
   };
   private opts: AdapterOptions;
   private proc: CodexProcess | null = null;

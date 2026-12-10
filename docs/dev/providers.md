@@ -72,6 +72,7 @@ These are refined after the Claude and Codex research.
 | `images` | per model | yes | per model | yes |
 | `cost` | yes | yes | no (tokens only) | no (tokens only) |
 | `tui` | yes | yes | yes | yes (`agy --conversation <id>`) |
+| `promptCacheTtlMs` (the footer's cache countdown) | null (per model and provider) | 5 min, 1 h once a request writes the 1-hour cache | null (no fixed lifetime) | null (none stated) |
 
 What else differs, from each agent's own mechanism, not from the chat:
 

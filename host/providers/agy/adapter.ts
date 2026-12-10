@@ -111,6 +111,8 @@ export class AgyAdapter implements ProviderAdapter {
     images: true,
     cost: false,
     tui: true,
+    // Gemini's implicit cache states no lifetime: nothing to count down.
+    promptCacheTtlMs: null,
   };
 
   private opts: AdapterOptions;
