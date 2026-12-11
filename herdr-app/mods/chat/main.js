@@ -33,6 +33,7 @@ import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
+import { enteredTab, mayTakeKeyboard } from "./focus.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
@@ -324,6 +325,25 @@ export default class HerdrChat extends View {
     cx.timer.after(500, () => this.focusInput());
   }
 
+  // The switch to this chat's tab puts the keyboard in the composer, so the
+  // person can type at once. Two steps (the app hands the keyboard a moment
+  // after the switch), each asked again: a card, a menu, another pane focused
+  // in the tab, or another tab shown since, and the composer keeps out.
+  focusOnShow(cx) {
+    const ours = () => {
+      const me = this.myPane();
+      return mayTakeKeyboard({
+        shown: Boolean(me) && focused()?.tab === me.tab,
+        active: Boolean(appWindow()?.active),
+        focusedPane: focused()?.pane ?? null,
+        myPane: me?.pane ?? null,
+        busy: Boolean(this.store.state.dialog || this.picker || this.composer.menu || this.handoff || this.editorTerm),
+      });
+    };
+    cx.timer.after(150, () => { if (ours()) this.composer.focus(); });
+    cx.timer.after(500, () => { if (ours()) this.composer.focus(); });
+  }
+
   focusInput() {
     const me = this.myPane();
     if (me && focused()?.tab !== me.tab) return; // never take the keyboard from another tab
@@ -343,6 +363,8 @@ export default class HerdrChat extends View {
     // Layout moves only while this tab is the shown one: a chat in a
     // background tab must never pull the person over to it.
     const shown = Boolean(me) && focused()?.tab === me.tab;
+    if (!this.sub && !this.peekMode && enteredTab(this.wasShown, shown)) this.focusOnShow(cx);
+    this.wasShown = shown;
     if (!this.sub) {
       this.keepPin();
       if (this.healHost(cx)) changed = true;
