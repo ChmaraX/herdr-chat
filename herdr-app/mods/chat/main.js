@@ -325,10 +325,12 @@ export default class HerdrChat extends View {
     cx.timer.after(500, () => this.focusInput());
   }
 
-  // The switch to this chat's tab puts the keyboard in the composer, so the
-  // person can type at once. Two steps (the app hands the keyboard a moment
-  // after the switch), each asked again: a card, a menu, another pane focused
-  // in the tab, or another tab shown since, and the composer keeps out.
+  // The switch to this chat's tab puts the keyboard where the chat takes it
+  // (focusInput: the open dialog's field, else the composer, whose keys drive
+  // a permission or question card), so the person can type or answer at once.
+  // Two steps (the app hands the keyboard a moment after the switch), each
+  // asked again: a menu or picker, a hand-off, the editor, another pane
+  // focused in the tab, or another tab shown since, and it keeps out.
   focusOnShow(cx) {
     const ours = () => {
       const me = this.myPane();
@@ -337,11 +339,11 @@ export default class HerdrChat extends View {
         active: Boolean(appWindow()?.active),
         focusedPane: focused()?.pane ?? null,
         myPane: me?.pane ?? null,
-        busy: Boolean(this.store.state.dialog || this.picker || this.composer.menu || this.handoff || this.editorTerm),
+        busy: Boolean(this.picker || this.composer.menu || this.handoff || this.editorTerm || this.store.state.phase === "handoff"),
       });
     };
-    cx.timer.after(150, () => { if (ours()) this.composer.focus(); });
-    cx.timer.after(500, () => { if (ours()) this.composer.focus(); });
+    cx.timer.after(150, () => { if (ours()) this.focusInput(); });
+    cx.timer.after(500, () => { if (ours()) this.focusInput(); });
   }
 
   focusInput() {
