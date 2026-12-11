@@ -27,7 +27,7 @@ test("the person moved the focus to another pane of the tab: keep out", () => {
   assert.equal(mayTakeKeyboard({ ...ok, focusedPane: null }), false);
 });
 
-test("an open card, menu, picker, hand-off or editor keeps its own focus", () => {
+test("an open menu, picker, hand-off or editor keeps its own focus", () => {
   assert.equal(mayTakeKeyboard({ ...ok, busy: true }), false);
 });
 
