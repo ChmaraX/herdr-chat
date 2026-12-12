@@ -161,6 +161,69 @@ test("claude: model, effort and permission mode switch live and reach the CLI", 
   }
 });
 
+test("claude: a user whose settings default to bypass starts in Bypass, launched allowing it; settings that disable bypass keep it out", async () => {
+  const run = async (name: string, settings: object, args: string[] = [], initialize: object = {}) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), `pich-${name}-`)));
+    mkdirSync(join(dir, "claude-config"), { recursive: true });
+    writeFileSync(join(dir, "claude-config", "settings.json"), JSON.stringify(settings));
+    const h = await startClaude({ name, speed: 4, dir, args, scenario: { initialize, default: [{ text: "mode={mode}" }] } });
+    await h.client.waitFor((x) => idle(x) && x.state.permissionMode, 10_000);
+    return h;
+  };
+  const bypass = { permissions: { defaultMode: "bypassPermissions" } };
+  let h = await run("claude-bypass", bypass);
+  try {
+    const c = h.client;
+    assert.equal(c.state.permissionMode, "bypassPermissions");
+    assert.deepEqual(c.state.capabilities.permissionModes.map((m: any) => m.label), ["Ask", "Accept edits", "Plan", "Auto", "Bypass"]);
+    const argv: string[] = h.inputs()[0].argv;
+    assert.equal(argv.filter((a) => a === "--allow-dangerously-skip-permissions").length, 1);
+    assert.equal(argv[argv.indexOf("--permission-mode") + 1], "bypassPermissions");
+    // Out of bypass and back: the CLI was launched allowing it.
+    await c.req("set_permission_mode", { mode: "default" });
+    await c.req("set_permission_mode", { mode: "bypassPermissions" });
+    await c.req("send", { text: "which?" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "mode=bypassPermissions"), 5000);
+  } finally {
+    await h.stop();
+  }
+  // The flag already in the user's claude.args: not passed twice.
+  h = await run("claude-bypass-args", bypass, ["--allow-dangerously-skip-permissions"]);
+  try {
+    assert.equal(h.inputs()[0].argv.filter((a: string) => a === "--allow-dangerously-skip-permissions").length, 1);
+    assert.equal(h.client.state.permissionMode, "bypassPermissions");
+  } finally {
+    await h.stop();
+  }
+  // Settings that disable bypass: Ask, no Bypass, no flag (as before).
+  h = await run("claude-bypass-off", { permissions: { ...bypass.permissions, disableBypassPermissionsMode: "disable" } });
+  try {
+    const c = h.client;
+    assert.equal(c.state.permissionMode, "default");
+    assert.ok(!c.state.capabilities.permissionModes.some((m: any) => m.id === "bypassPermissions"));
+    assert.ok(!h.inputs()[0].argv.includes("--allow-dangerously-skip-permissions"));
+    await assert.rejects(c.req("set_permission_mode", { mode: "bypassPermissions" }), /Not one of the permission modes/);
+  } finally {
+    await h.stop();
+  }
+  // Something the host can't read (managed settings) disables it: the CLI starts in default; Bypass goes, and
+  // the next start doesn't ask for it.
+  h = await run("claude-bypass-refused", bypass, [], { refuseBypass: true });
+  try {
+    const c = h.client;
+    await c.waitFor((x) => !x.state.capabilities.permissionModes.some((m: any) => m.id === "bypassPermissions"), 2000, "Bypass withdrawn");
+    assert.equal(c.state.permissionMode, "default");
+    await c.req("send", { text: "/reload" });
+    await c.waitFor((x) => idle(x) && h.inputs().filter((r) => r.type === "_start").length === 2, 10_000, "restarted");
+    const argv: string[] = h.inputs().filter((r) => r.type === "_start")[1].argv;
+    assert.ok(!argv.includes("--allow-dangerously-skip-permissions"));
+    assert.equal(argv[argv.indexOf("--permission-mode") + 1], "default");
+    assert.equal(c.state.permissionMode, "default");
+  } finally {
+    await h.stop();
+  }
+});
+
 test("claude: a crash mid-run shows the error; the next message restarts the CLI on the same session", async () => {
   const h = await startClaude({
     name: "claude-crash", speed: 4,
