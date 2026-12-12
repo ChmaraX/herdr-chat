@@ -33,6 +33,10 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   under the composer or by key.
 - **The branch** - under the composer, a click copies it. It follows
   switches made anywhere, the agent's own included.
+- **Background work** - what Claude Code left running after its run ended (a
+  Bash with `run_in_background`, a Monitor, a background subagent) shows
+  under the composer, next to the branch, with how long it has run, until it
+  ends. A click lists every task.
 - **Slash commands and skills** - your commands, prompt templates and
   skills, plus the built-ins (`/model`, `/compact`, `/resume`, `/fork`,
   `/tui`…). A skill becomes a pill in your message.
