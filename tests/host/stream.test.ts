@@ -51,10 +51,10 @@ test("multi-tool turn: every tool kind, in order, with the details a user sees",
     assert.deepEqual(answers.map((a) => a.stopReason), ["toolUse", "toolUse", "stop"]);
     assert.ok(answers.every((a) => !a.streaming && !a.autonomous));
 
-    // Header data.
+    // Header data. The host asks for usage after the turn ends, so it can arrive after idle.
+    await c.waitFor((x) => x.state.usage?.percent > 0, 5000, "usage after the turn");
     assert.equal(c.state.model.id, "claude-haiku-4-5");
     assert.equal(c.state.usage.contextWindow, 200000);
-    assert.ok(c.state.usage.percent > 0);
     assert.ok(c.state.commands.some((x: any) => x.name === "model" && x.source === "builtin"));
     assert.ok(c.state.commands.some((x: any) => x.name === "skill:diagnose" && x.source === "skill" && x.handler === "host"));
 
