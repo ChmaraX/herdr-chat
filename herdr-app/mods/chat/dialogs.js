@@ -5,6 +5,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
+import * as base from "gpui-base"; // ScrollHandle: Herdr 0.1.15+, so looked up, not imported
 import { alpha, icon } from "./util.js";
 import { SPACE } from "./space.js";
 import { commandLine, toolIcon, toolTitle } from "./cards.js";
@@ -20,6 +21,15 @@ export class DialogCard {
     this.form = null;
     this.textDialog = false;
     this.sel = 0;
+    this.scroll = null; // the list's ScrollHandle (select options, questions), when Herdr has one
+  }
+
+  // After a key moved the highlight (main.js): scroll the list so its row, or its question, is on
+  // screen. A click doesn't: the user already scrolled to what they clicked.
+  reveal() {
+    if (!this.scroll) return;
+    if (this.form) this.scroll.scroll_to_item(this.form.cur.q);
+    else this.scroll.scroll_to_item(this.sel);
   }
 
   // Called with the current dialog whenever state changes (task/event context).
@@ -30,6 +40,8 @@ export class DialogCard {
     this.field = null;
     this.form?.release();
     this.form = null;
+    this.scroll?.release();
+    this.scroll = dialog?.method === "select" || dialog?.method === "questions" ? base.ScrollHandle?.new() ?? null : null;
     this.id = dialog?.id ?? null;
     this.sel = 0;
     this.commandShown = null;
@@ -81,10 +93,10 @@ export class DialogCard {
       .hover((s) => s.opacity(0.88)).on_click(fn).child(label);
     let body;
     if (d.method === "permission") return this.permissionView(d, pending, t, answer, c, btn);
-    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer, c, d.id));
+    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer, c, d.id, this.scroll));
     if (d.method === "select") {
       // The options scroll when they don't fit the chat; the hint stays under them.
-      const options = v_flex().id(`dlg-options-${d.id}`).min_h(0).overflow_y_scroll().gap(4).children((d.options ?? []).map((o, i) => h_flex().id(`dlg-opt-${i}`).flex_none().min_h(30).px(10).py(5).gap(8).items_center()
+      const options = v_flex().id(`dlg-options-${d.id}`).min_h(0).overflow_y_scroll().when(Boolean(this.scroll), (e) => e.track_scroll(this.scroll)).gap(4).children((d.options ?? []).map((o, i) => h_flex().id(`dlg-opt-${i}`).flex_none().min_h(30).px(10).py(5).gap(8).items_center()
         .rounded(7).border_1().border_color(i === this.sel ? t.accent : t.border).bg(t.background).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => answer("value", o, cx))
         .child(div().flex_none().w(16).text_size(11).text_color(t.dim).child(i < 9 ? String(i + 1) : ""))

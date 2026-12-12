@@ -210,8 +210,9 @@ export class QuestionsForm {
     return ["↑↓ move", q.multiSelect && "Space ticks", enter, n > 1 ? `1–${n} choose` : n === 1 && "1 chooses", "Esc cancels"].filter(Boolean).join(" · ");
   }
 
-  // `id`: the dialog's, so a new card's questions start scrolled to the top.
-  view(t, answer, c, id) {
+  // `id`: the dialog's, so a new card's questions start scrolled to the top. `scroll`: the list's
+  // ScrollHandle (null before Herdr 0.1.15): its direct children are the questions.
+  view(t, answer, c, id, scroll) {
     const qs = this.questions;
     const ready = this.answers() != null;
     const blocks = qs.map((q, qi) => {
@@ -252,7 +253,7 @@ export class QuestionsForm {
     });
     return [
       // The questions scroll when they don't fit the chat; Submit stays under them.
-      v_flex().id(`dlg-questions-${id}`).min_h(0).overflow_y_scroll().gap(SPACE.block).children(blocks),
+      v_flex().id(`dlg-questions-${id}`).min_h(0).overflow_y_scroll().when(Boolean(scroll), (e) => e.track_scroll(scroll)).gap(SPACE.block).children(blocks),
       h_flex().flex_none().gap(10).items_center()
         .child(h_flex().id("dlg-submit").h(30).px(14).items_center().rounded(10).cursor_pointer()
           .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim).text_size(12.5).font_medium()
