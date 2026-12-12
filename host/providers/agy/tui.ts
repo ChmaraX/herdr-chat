@@ -10,7 +10,7 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { openFiles, processTree } from "../../process.ts";
-import { agySessionPath } from "./adapter.ts";
+import { agySessionPath } from "./profile.ts";
 import type { TuiQuery, TuiSession } from "../tui.ts";
 
 /** The conversation id of an open file, when it is one of agy's conversations (its .db or a SQLite file beside it). */

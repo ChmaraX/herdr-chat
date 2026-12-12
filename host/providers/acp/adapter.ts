@@ -1,15 +1,11 @@
-// Antigravity (`agy acp`) as a provider: JSON-RPC 2.0 ACP stdio server, one per chat.
-// Uses the user's own `agy` CLI and login; supports streaming text & thinking,
-// tool cards, interactive permissions, model/effort/mode pickers, /resume via
-// session/list + session/load, images, and /tui via `agy --conversation <id>`.
-import { readFileSync } from "node:fs";
-import { basename, join } from "node:path";
-import { homedir } from "node:os";
-import { AgyProcess, AgyRpcError, type RequestId } from "./rpc.ts";
-import { AgyMapper, mapStopReason, mapUsage } from "./mapper.ts";
-import { AGY_TOOLS } from "./tools.ts";
+// An agent that speaks ACP (`<agent> acp`: JSON-RPC 2.0 over stdio, one per chat): Antigravity, omp.
+// Uses the person's own CLI and login; streams text and thinking, tool cards, interactive permissions,
+// model/effort/mode pickers, /resume via session/list + session/load, images, and /tui. What differs per
+// agent (its name, where its sessions live, its TUI's argv, its tools) is its AcpProfile.
+import { AcpProcess, AcpRpcError, type RequestId } from "./rpc.ts";
+import { AcpMapper, mapStopReason, mapUsage } from "./mapper.ts";
 import { agentEnv } from "../env.ts";
-import { num, str } from "../../tools.ts";
+import { num, str, type ToolMap } from "../../tools.ts";
 import { AgentError } from "../types.ts";
 import type {
   AdapterHost,
@@ -41,38 +37,33 @@ type Rec = Record<string, any>;
 const CLIENT_NAME = "herdr-chat";
 const CLIENT_VERSION = "0.1.0";
 
-export const AGY_PERMISSION_MODES: PermissionMode[] = [
-  { id: "default", label: "Ask", description: "Ask before edits and commands, per your permission settings" },
-  { id: "accept-edits", label: "Accept edits", description: "Approve file edits in the workspace without asking" },
-  { id: "auto", label: "Auto", description: "Approve edits and safe commands; ask before irreversible actions" },
-  { id: "plan", label: "Plan", description: "Plan carefully before executing a task" },
-];
+/** What one ACP agent does its own way. The rest of ACP is the same for all of them. */
+export type AcpProfile = {
+  /** The provider id (providers/index.ts) and the agent's name in messages ("Antigravity is not running"). */
+  id: string;
+  name: string;
+  /** The provider half of the chat's model refs (`<modelProvider>/<model id>`). */
+  modelProvider: string;
+  tools: ToolMap;
+  /** Until the agent's session says (its modes, its thought_level option). */
+  permissionModes: PermissionMode[];
+  thinkingLevels: string[];
+  /** It reports the session's spend (`usage_update.cost`). */
+  cost: boolean;
+  /**
+   * The files sessions live in (the chat's lock goes beside one), by id, in one look: an id with none on disk
+   * isn't in the map.
+   */
+  sessionFiles(ids: string[]): Map<string, string>;
+  /** The session id of a ref from sessionFiles or a /resume entry. */
+  sessionIdOf(ref: string): string;
+  /** The agent's TUI on a session: its arguments after the command (`/tui`). */
+  tuiArgs(id: string): string[];
+  /** The person's own defaults the agent's ACP mode doesn't apply itself, applied to a new session. */
+  defaults?(): { model?: string; agentMode?: string };
+};
 
 type PendingAsk = { rpcId: RequestId; optionIds: Set<string> };
-
-export function agySessionPath(sessionId: string): string {
-  return join(homedir(), ".gemini", "antigravity-cli", "conversations", `${sessionId}.db`);
-}
-
-export function agySessionIdOf(ref: string): string {
-  return basename(ref).replace(/\.db$/, "");
-}
-
-/** Read default `model` and `agentMode` from `~/.gemini/antigravity-cli/settings.json` (or `AGY_SETTINGS_PATH`), if set. */
-export function readAgyUserSettings(settingsPath?: string): { model?: string; agentMode?: string } {
-  const path = settingsPath ?? process.env.AGY_SETTINGS_PATH ?? join(homedir(), ".gemini", "antigravity-cli", "settings.json");
-  try {
-    const s = JSON.parse(readFileSync(path, "utf8")) as Rec;
-    const model = typeof s?.model === "string" ? s.model.trim() : "";
-    const agentMode = typeof s?.agentMode === "string" ? s.agentMode.trim() : "";
-    return {
-      ...(model ? { model } : {}),
-      ...(agentMode ? { agentMode } : {}),
-    };
-  } catch {
-    return {};
-  }
-}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -92,57 +83,68 @@ function mapPermissionKind(kind: unknown): PermissionChoice["kind"] {
   }
 }
 
-export class AgyAdapter implements ProviderAdapter {
-  readonly id = "agy";
-  readonly name = "Antigravity";
-  readonly tools = AGY_TOOLS;
-  // No steers: ACP runs one prompt per session at a time, so the host holds what is sent mid-run until it settles.
-  readonly capabilities: Capabilities = {
-    steer: false,
-    followUp: true,
-    thinkingLevels: ["low", "medium", "high", "xhigh"],
-    permissions: true,
-    permissionModes: AGY_PERMISSION_MODES,
-    extensionUi: false,
-    compact: false,
-    compactInstructions: false,
-    rename: false,
-    fork: false,
-    images: true,
-    cost: false,
-    tui: true,
-  };
+export class AcpAdapter implements ProviderAdapter {
+  readonly id: string;
+  readonly name: string;
+  readonly tools: ToolMap;
+  readonly capabilities: Capabilities;
 
   private opts: AdapterOptions;
-  private proc: AgyProcess | null = null;
+  private profile: AcpProfile;
+  private proc: AcpProcess | null = null;
   private host: AdapterHost | null = null;
-  private mapper = new AgyMapper();
+  private mapper = new AcpMapper();
 
   private sessionId: string | null = null;
   private configOptions: Rec[] = [];
   private availableModels: { modelId: string; name: string }[] = [];
   private currentModelId: string | null = null;
   private currentModeId: string | null = "default";
-  private availableModes: PermissionMode[] = AGY_PERMISSION_MODES;
+  private availableModes: PermissionMode[];
   private availableCommands: AgentCommand[] = [];
 
   private contextUsed: number | null = null;
   private contextWindow: number | null = null;
+  private cost: number | null = null;
 
   private activePrompt = false;
   /** Bumped by every reset: a session/prompt reply from before it is ignored. */
   private promptGen = 0;
   private aborting = false;
-  /** A new session's conversation exists once its first turn starts: until then it has no file to resume or lock. */
-  private fresh = false;
+  /**
+   * The session's file is announced (the chat resumes and locks it). A new session's only from its first turn: agy
+   * writes it no sooner, and a restart before then starts a new session.
+   */
+  private fileShown = false;
   private replayBuffer: NormalizedEvent[] | null = null;
   private loadedHistory: NormalizedEvent[] = [];
   private asks = new Map<string, PendingAsk>();
   /** Each conversation's title, from the last session/list (/resume names the chat with it). */
   private titles = new Map<string, string | null>();
 
-  constructor(opts: AdapterOptions) {
+  constructor(opts: AdapterOptions, profile: AcpProfile) {
     this.opts = opts;
+    this.profile = profile;
+    this.id = profile.id;
+    this.name = profile.name;
+    this.tools = profile.tools;
+    this.availableModes = profile.permissionModes;
+    // No steers: ACP runs one prompt per session at a time, so the host holds what is sent mid-run until it settles.
+    this.capabilities = {
+      steer: false,
+      followUp: true,
+      thinkingLevels: profile.thinkingLevels,
+      permissions: true,
+      permissionModes: profile.permissionModes,
+      extensionUi: false,
+      compact: false,
+      compactInstructions: false,
+      rename: false,
+      fork: false,
+      images: true,
+      cost: profile.cost,
+      tui: true,
+    };
   }
 
   get alive(): boolean {
@@ -157,18 +159,25 @@ export class AgyAdapter implements ProviderAdapter {
     for (const ev of evs) this.emit(ev);
   }
 
-  private require(): AgyProcess {
-    if (!this.proc || this.proc.exited) throw new AgentError("Antigravity is not running. Use /reload to restart it.", true);
+  private require(): AcpProcess {
+    if (!this.proc || this.proc.exited) throw new AgentError(`${this.name} is not running. Use /reload to restart it.`, true);
     return this.proc;
   }
 
   private requireSession(): string {
-    if (!this.sessionId) throw new AgentError("Antigravity has no session open. Use /reload to restart it.");
+    if (!this.sessionId) throw new AgentError(`${this.name} has no session open. Use /reload to restart it.`);
     return this.sessionId;
   }
 
+  /** A config option by its id or its category (ACP's `model`, `thought_level`, `mode`): agents name the ids their own way. */
   private configOpt(id: string): Rec | undefined {
-    return this.configOptions.find((o) => o?.id === id || o?.category === id);
+    return this.configOptions.find((o) => o?.id === id) ?? this.configOptions.find((o) => o?.category === id);
+  }
+
+  /** Set a config option found by id or category: by the agent's own id for it (omp's thinking is `thinking`). */
+  private async setConfigOption(proc: AcpProcess, sessionId: string, category: string, value: string): Promise<Rec> {
+    const configId = str(this.configOpt(category)?.id) ?? category;
+    return proc.request("session/set_config_option", { sessionId, configId, value }, 15_000);
   }
 
   private modelInfo(): ModelInfo {
@@ -178,7 +187,7 @@ export class AgyAdapter implements ProviderAdapter {
       const found = Array.isArray(opt.options) ? opt.options.find((x: Rec) => x?.value === id) : null;
       const thought = this.configOpt("thought_level");
       return {
-        provider: "antigravity",
+        provider: this.profile.modelProvider,
         id,
         name: str(found?.name) ?? id,
         reasoning: Boolean(thought && Array.isArray(thought.options) && thought.options.length > 0),
@@ -189,7 +198,7 @@ export class AgyAdapter implements ProviderAdapter {
     const id = this.currentModelId ?? "default";
     const found = this.availableModels.find((m) => m.modelId === id);
     return {
-      provider: "antigravity",
+      provider: this.profile.modelProvider,
       id,
       name: found?.name ?? id,
       reasoning: true,
@@ -286,7 +295,7 @@ export class AgyAdapter implements ProviderAdapter {
     const args = ["acp", ...this.opts.args];
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
     const env = agentEnv({});
-    const p = new AgyProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
+    const p = new AcpProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env, label: this.name });
     this.proc = p;
 
     p.onNotification = (method, params) => {
@@ -299,21 +308,21 @@ export class AgyAdapter implements ProviderAdapter {
     };
     p.onStderrLine = (line) => {
       if (this.proc !== p) return;
-      host.log(`agy stderr: ${line.slice(0, 300)}`);
+      host.log(`${this.id} stderr: ${line.slice(0, 300)}`);
     };
     p.onBadLine = (line) => {
       if (this.proc !== p) return;
-      host.log(`agy stdout (not JSON): ${line.slice(0, 200)}`);
+      host.log(`${this.id} stdout (not JSON): ${line.slice(0, 200)}`);
     };
     p.onOversized = (o) => {
       if (this.proc !== p) return;
-      host.log(`dropped oversized agy record (${o.size} bytes)`);
+      host.log(`dropped oversized ${this.id} record (${o.size} bytes)`);
       this.emit({ type: "heartbeat" });
       this.emit({
         type: "notice",
         level: "warning",
         source: "host",
-        text: `Antigravity sent an update too large to show (${(o.size / 1048576).toFixed(1)} MiB).`,
+        text: `${this.name} sent an update too large to show (${(o.size / 1048576).toFixed(1)} MiB).`,
         once: "run",
       });
     };
@@ -348,24 +357,38 @@ export class AgyAdapter implements ProviderAdapter {
     return { streaming: false, hasHistory: false };
   }
 
-  private async openNewSession(p: AgyProcess): Promise<void> {
+  private async openNewSession(p: AcpProcess): Promise<void> {
     this.mapper.reset();
     this.resetRunState();
     this.loadedHistory = [];
     this.contextUsed = 0;
+    this.cost = null;
     const res = await p.request("session/new", { cwd: this.opts.cwd, mcpServers: [] }, 30_000);
     const sid = str(res?.sessionId);
-    if (!sid) throw new AgentError("Antigravity did not return a sessionId");
+    if (!sid) throw new AgentError(`${this.name} did not return a sessionId`);
     this.sessionId = sid;
-    this.fresh = true;
-    // No file yet: agy writes the conversation at its first turn (prompt), so a restart before then starts a new one.
+    this.fileShown = false;
+    // No file yet: it is announced at the first turn (showFile), so a restart before then starts a new one.
     this.emit({ type: "session", id: sid, file: null, name: null });
     this.applySessionMeta(res);
     await this.applyUserDefaults();
   }
 
+  private sessionFile(id: string): string | null {
+    return this.profile.sessionFiles([id]).get(id) ?? null;
+  }
+
+  /** The session's file, at its first turn. */
+  private showFile(): void {
+    if (this.fileShown || !this.sessionId) return;
+    const file = this.sessionFile(this.sessionId);
+    if (!file) return;
+    this.fileShown = true;
+    this.emit({ type: "session", file });
+  }
+
   private async applyUserDefaults(): Promise<void> {
-    const s = readAgyUserSettings();
+    const s = this.profile.defaults?.() ?? {};
     if (s.model) {
       const want = s.model;
       const opt = this.configOpt("model");
@@ -376,9 +399,9 @@ export class AgyAdapter implements ProviderAdapter {
       const currentOptVal = str(opt?.currentValue);
       if (targetId && targetId !== this.currentModelId && targetId !== currentOptVal) {
         try {
-          await this.setModel("antigravity", targetId);
+          await this.setModel(this.profile.modelProvider, targetId);
         } catch (e) {
-          this.host?.log(`failed to apply agy default model (${want}): ${errText(e)}`);
+          this.host?.log(`failed to apply ${this.id} default model (${want}): ${errText(e)}`);
         }
       }
     }
@@ -386,13 +409,13 @@ export class AgyAdapter implements ProviderAdapter {
       try {
         await this.setPermissionMode(s.agentMode);
       } catch (e) {
-        this.host?.log(`failed to apply agy default agentMode (${s.agentMode}): ${errText(e)}`);
+        this.host?.log(`failed to apply ${this.id} default agentMode (${s.agentMode}): ${errText(e)}`);
       }
     }
   }
 
-  private async openExistingSession(p: AgyProcess, sessionRef: string): Promise<boolean> {
-    const sessionId = agySessionIdOf(sessionRef);
+  private async openExistingSession(p: AcpProcess, sessionRef: string): Promise<boolean> {
+    const sessionId = this.profile.sessionIdOf(sessionRef);
     const name = this.titles.get(sessionId) ?? null;
     const prevSessionId = this.sessionId;
     this.sessionId = sessionId;
@@ -408,8 +431,10 @@ export class AgyAdapter implements ProviderAdapter {
       const buffered = [...(this.replayBuffer ?? []), ...tail];
       this.replayBuffer = null;
       this.loadedHistory = buffered;
-      this.fresh = false;
-      this.emit({ type: "session", id: sid, file: agySessionPath(sid), name });
+      this.cost = null;
+      const file = this.sessionFile(sid);
+      this.fileShown = file !== null;
+      this.emit({ type: "session", id: sid, file, name });
       this.applySessionMeta(res);
       return this.loadedHistory.length > 0;
     } catch (e) {
@@ -456,6 +481,8 @@ export class AgyAdapter implements ProviderAdapter {
             description: str(c.description) ?? "",
             source: "extension" as const,
           }));
+        // Agents send their commands after session/new answers (omp a moment later): the core reads them again.
+        this.emit({ type: "commands_changed" });
       }
       return;
     }
@@ -464,6 +491,9 @@ export class AgyAdapter implements ProviderAdapter {
       const size = num(u.size);
       if (used !== undefined) this.contextUsed = used;
       if (size !== undefined && size > 0) this.contextWindow = size;
+      // ACP's cost is {amount, currency}; the chat shows dollars, as every agent's.
+      const cost = u.cost && typeof u.cost === "object" ? num(u.cost.amount) : undefined;
+      if (cost !== undefined && (str(u.cost.currency) ?? "USD") === "USD") this.cost = cost;
       return;
     }
     if (kind === "config_option_update") {
@@ -489,7 +519,7 @@ export class AgyAdapter implements ProviderAdapter {
 
   private onServerRequest(rpcId: RequestId, method: string, params: Rec): void {
     if (method === "session/request_permission") {
-      const askId = `agy-perm-${String(rpcId)}`;
+      const askId = `${this.id}-perm-${String(rpcId)}`;
       const tc = (params.toolCall ?? {}) as Rec;
       const options = Array.isArray(params.options) ? (params.options as Rec[]) : [];
       const choices: PermissionChoice[] = options
@@ -542,7 +572,7 @@ export class AgyAdapter implements ProviderAdapter {
     const blocks = this.promptBlocks(p);
     if (!blocks.length) throw new AgentError("Nothing to send");
     // One prompt at a time: capabilities.steer is false, so the host holds what is sent mid-run.
-    if (this.activePrompt) throw new AgentError("Antigravity is still working: send it after this run, or press Esc to stop.");
+    if (this.activePrompt) throw new AgentError(`${this.name} is still working: send it after this run, or press Esc to stop.`);
 
     this.activePrompt = true;
     this.aborting = false;
@@ -557,23 +587,20 @@ export class AgyAdapter implements ProviderAdapter {
       clientId: p.id,
     });
     this.emit({ type: "run_started" });
-    if (this.fresh) {
-      // The conversation exists from its first turn on: now it can be resumed and locked.
-      this.fresh = false;
-      this.emit({ type: "session", file: agySessionPath(sessionId) });
-    }
+    // The conversation exists from its first turn on: now it can be resumed and locked.
+    this.showFile();
     proc.request("session/prompt", { sessionId, prompt: blocks }, 0).then(
       (res) => this.settle(proc, gen, { stopReason: mapStopReason(res?.stopReason), usage: mapUsage(res?.usage) }),
       (err) => {
-        if (err instanceof AgyRpcError && err.agentExited) return; // reported as `exited`: no run to settle
+        if (err instanceof AcpRpcError && err.agentExited) return; // reported as `exited`: no run to settle
         this.settle(proc, gen, { stopReason: "error", error: errText(err) });
       },
     );
     return { disposition: "started" };
   }
 
-  /** The run's prompt answered (or failed): its turn ends and it settles. An abort wins over what agy said. */
-  private settle(proc: AgyProcess, gen: number, end: { stopReason: StopReason; usage?: Usage; error?: string }): void {
+  /** The run's prompt answered (or failed): its turn ends and it settles. An abort wins over what the agent said. */
+  private settle(proc: AcpProcess, gen: number, end: { stopReason: StopReason; usage?: Usage; error?: string }): void {
     if (this.proc !== proc || gen !== this.promptGen) return;
     const aborted = this.aborting;
     this.activePrompt = false;
@@ -617,16 +644,16 @@ export class AgyAdapter implements ProviderAdapter {
       const proc = this.require();
       const params: Rec = scope === "cwd" ? { cwd: this.opts.cwd } : {};
       const res = await proc.request("session/list", params, 15_000);
-      const raw = Array.isArray(res?.sessions) ? (res.sessions as Rec[]) : [];
+      const raw = (Array.isArray(res?.sessions) ? (res.sessions as Rec[]) : []).filter((s) => typeof s?.sessionId === "string");
+      const files = this.profile.sessionFiles(raw.map((s) => s.sessionId));
       return raw
-        .filter((s) => typeof s?.sessionId === "string")
         .map((s) => {
           const updatedAt = str(s.updatedAt);
           const modified = updatedAt ? Date.parse(updatedAt) || 0 : 0;
           const title = str(s.title) ?? null;
           this.titles.set(s.sessionId, title);
           return {
-            path: agySessionPath(s.sessionId),
+            path: files.get(s.sessionId) ?? s.sessionId,
             name: title,
             firstMessage: title ?? s.sessionId,
             modified,
@@ -643,7 +670,7 @@ export class AgyAdapter implements ProviderAdapter {
       return (opt.options as Rec[])
         .filter((o) => typeof o?.value === "string")
         .map((o) => ({
-          provider: "antigravity",
+          provider: this.profile.modelProvider,
           id: o.value,
           name: str(o.name) ?? o.value,
           reasoning: true,
@@ -651,7 +678,7 @@ export class AgyAdapter implements ProviderAdapter {
         }));
     }
     return this.availableModels.map((m) => ({
-      provider: "antigravity",
+      provider: this.profile.modelProvider,
       id: m.modelId,
       name: m.name,
       reasoning: true,
@@ -667,11 +694,11 @@ export class AgyAdapter implements ProviderAdapter {
     const used = this.contextUsed;
     const win = this.contextWindow;
     const percent = used !== null && win !== null && win > 0 ? Math.min(100, (used / win) * 100) : null;
-    return { contextTokens: used, contextWindow: win, percent, cost: null };
+    return { contextTokens: used, contextWindow: win, percent, cost: this.profile.cost ? this.cost : null };
   }
 
   tuiCommand(session: string): string[] {
-    return [this.opts.command, "--conversation", agySessionIdOf(session)];
+    return [this.opts.command, ...this.profile.tuiArgs(this.profile.sessionIdOf(session))];
   }
 
   // ---------------------------------------------------------------- settings & sessions
@@ -681,7 +708,7 @@ export class AgyAdapter implements ProviderAdapter {
     const sessionId = this.requireSession();
     const opt = this.configOpt("model");
     if (opt && Array.isArray(opt.options) && opt.options.some((o: Rec) => o?.value === id)) {
-      const res = await proc.request("session/set_config_option", { sessionId, configId: "model", value: id }, 15_000);
+      const res = await this.setConfigOption(proc, sessionId, "model", id);
       if (Array.isArray(res?.configOptions)) {
         this.configOptions = res.configOptions;
         this.emitConfigState();
@@ -696,7 +723,7 @@ export class AgyAdapter implements ProviderAdapter {
   async setThinking(level: string): Promise<void> {
     const proc = this.require();
     const sessionId = this.requireSession();
-    const res = await proc.request("session/set_config_option", { sessionId, configId: "thought_level", value: level }, 15_000);
+    const res = await this.setConfigOption(proc, sessionId, "thought_level", level);
     if (Array.isArray(res?.configOptions)) {
       this.configOptions = res.configOptions;
       this.emitConfigState();
@@ -713,7 +740,7 @@ export class AgyAdapter implements ProviderAdapter {
     this.emit({ type: "permission_mode", mode });
   }
 
-  /** The mode agy runs in now, in the cached `mode` config option too (emitConfigState reads that first). */
+  /** The mode the agent runs in now, in the cached `mode` config option too (emitConfigState reads that first). */
   private setModeCache(mode: string | undefined): void {
     if (!mode) return;
     this.currentModeId = mode;
@@ -722,7 +749,7 @@ export class AgyAdapter implements ProviderAdapter {
   }
 
   async compact(): Promise<void> {
-    throw new AgentError("Antigravity can't compact from the chat.");
+    throw new AgentError(`${this.name} can't compact from the chat.`);
   }
 
   async newSession(): Promise<void> {
@@ -736,6 +763,6 @@ export class AgyAdapter implements ProviderAdapter {
   }
 
   async setName(): Promise<void> {
-    throw new AgentError("Antigravity names sessions automatically.");
+    throw new AgentError(`${this.name} names sessions automatically.`);
   }
 }

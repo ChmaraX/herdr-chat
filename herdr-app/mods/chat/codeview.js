@@ -5,10 +5,10 @@
 // Its clicks go back to the chat view that owns it (`owners`, by `owner` id).
 //
 // A code card's lines scroll sideways by their scrollbar only, and select
-// with the mouse: drag (double-click a word, triple-click a line), ⌘C copies,
-// Esc or a press elsewhere clears. The lines are monospace, so a point is a
-// line and a column: the column width is the widest line's width over its
-// length.
+// with the mouse: drag, or double-click a word (triple-click a line) and drag
+// on by words (lines), ⌘C copies, Esc or a press elsewhere clears. The lines
+// are monospace, so a point is a line and a column: the column width is the
+// widest line's width over its length.
 
 import { View, div } from "gpui-kit";
 import { v_flex, Scrollbar } from "gpui-base";
@@ -22,6 +22,7 @@ const COPY = "herdrchat_code_copy", CLEAR = "herdrchat_code_clear";
 const PAD_X = 12, PAD_Y = 8;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const before = (a, b) => a.r < b.r || (a.r === b.r && a.c <= b.c);
+const same = (a, b) => a.r === b.r && a.c === b.c;
 const WORD = /[\p{L}\p{N}_$]/u;
 
 // A code card's bindings in the app's keymap (keymap.js says when).
@@ -37,6 +38,7 @@ export class CodeView extends View {
     this.focus = cx.focus_handle();
     this.sel = null; // {a, b}: where the press was and where the pointer is, as {r: line, c: column}
     this.dragging = false;
+    this.grab = null; // {s, e, unit}: what the last press took (a point, a word or a line), which a drag from it extends by
     this.linesW = 0; // the lines' own width (the widest), layout px
     this.viewW = 0; // the card's width, layout px
     owners.get(this.p.owner)?.codeSel?.set(this.p.key, this); // the E2E's chat.codesel command
@@ -56,6 +58,15 @@ export class CodeView extends View {
     return out.join("\n");
   }
 
+  // The selection from what the press took (grab: {s, e}) to the span under the
+  // pointer ([s, e]: a point, a word or a line), in either direction: before the
+  // grab it runs from the grab's end back to the span's start, else from the
+  // grab's start on to the later of the two ends.
+  extend(grab, [s, e]) {
+    if (!before(grab.s, s)) return { a: grab.e, b: s };
+    return { a: grab.s, b: before(grab.e, e) ? e : grab.e };
+  }
+
   // A redraw, and the chat's debug dump (main.js) rewritten with it.
   changed(cx) {
     cx.notify();
@@ -66,6 +77,7 @@ export class CodeView extends View {
     if (!this.sel) return;
     this.sel = null;
     this.dragging = false;
+    this.grab = null;
     this.changed(cx);
   }
 
@@ -89,6 +101,8 @@ export class CodeView extends View {
       while (b < s.length && WORD.test(s[b])) b++;
       return [{ r: p.r, c: a }, { r: p.r, c: b }];
     };
+    const line = (p) => [{ r: p.r, c: 0 }, { r: p.r, c: (texts[p.r] ?? "").length }];
+    const span = (p, unit) => unit === "word" ? word(p) : unit === "line" ? line(p) : [p, p];
     // The selection, drawn behind the text: one band per line it covers.
     const marks = [];
     if (this.sel) {
@@ -105,18 +119,23 @@ export class CodeView extends View {
         const p = at(e);
         if (!p) return;
         this.focus?.focus();
-        if (e.click_count >= 3) this.sel = { a: { r: p.r, c: 0 }, b: { r: p.r, c: (texts[p.r] ?? "").length } };
-        else if (e.click_count === 2) { const [a, b] = word(p); this.sel = { a, b }; }
-        else if (e.modifiers?.shift && this.sel) this.sel = { a: this.sel.a, b: p };
-        else this.sel = { a: p, b: p };
-        this.dragging = e.click_count < 2;
+        if (e.click_count < 2 && e.modifiers?.shift && this.sel) this.grab = { s: this.sel.a, e: this.sel.a, unit: "char" };
+        else {
+          const unit = e.click_count >= 3 ? "line" : e.click_count === 2 ? "word" : "char";
+          const [s, end] = span(p, unit);
+          this.grab = { s, e: end, unit };
+        }
+        this.sel = this.extend(this.grab, span(p, this.grab.unit));
+        this.dragging = true;
         this.changed(cx);
       })
       .on_mouse_move((e, cx) => {
-        if (!this.dragging || !this.sel) return;
+        if (!this.dragging || !this.grab) return;
         const p = at(e);
-        if (!p || (p.r === this.sel.b.r && p.c === this.sel.b.c)) return;
-        this.sel = { a: this.sel.a, b: p };
+        if (!p) return;
+        const sel = this.extend(this.grab, span(p, this.grab.unit));
+        if (this.sel && same(sel.a, this.sel.a) && same(sel.b, this.sel.b)) return;
+        this.sel = sel;
         this.changed(cx);
       })
       .on_mouse_up("left", () => { this.dragging = false; })

@@ -2,20 +2,13 @@
 // else the newest rollout in its folder written since it started (a TUI on the
 // shared daemon leaves the file to the daemon). The model and effort are the
 // last turn's (`turn_context`).
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { openFiles, processStart, processTree } from "../../process.ts";
-import type { TuiQuery, TuiSession } from "../tui.ts";
+import { sessionsSince, type TuiQuery, type TuiSession } from "../tui.ts";
 
 const home = () => process.env.CODEX_HOME || join(homedir(), ".codex");
-const real = (p: string) => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return p;
-  }
-};
 
 /** Rollout files under sessions/YYYY/MM/DD, newest days first, as far back as `since`. */
 function rollouts(since: number): string[] {
@@ -56,15 +49,8 @@ export function codexTuiSession(q: TuiQuery): TuiSession {
   let file = (openFiles(processTree(q.pid)) ?? []).find((f) => /\/rollout-[^/]*\.jsonl$/.test(f)) ?? null;
   if (!file) {
     const since = (processStart(q.pid) ?? Date.now() - 86_400_000) - 5000;
-    const cwd = real(q.cwd);
-    let best: { f: string; t: number } | null = null;
-    for (const f of rollouts(since)) {
-      const t = statSync(f).mtimeMs;
-      if (t < since || (best && t <= best.t)) continue;
-      const m = meta(f);
-      if (m.cwd && real(m.cwd) === cwd) best = { f, t };
-    }
-    file = best?.f ?? null;
+    const files = rollouts(since).map((path) => ({ path, mtime: statSync(path).mtimeMs }));
+    file = sessionsSince(files, since, q.cwd, (f) => meta(f).cwd)[0] ?? null;
   }
   if (!file) throw new Error("no Codex session in this folder since it started: send it a message first");
   const m = meta(file);

@@ -1,12 +1,38 @@
 // Continue as chat: the session a running agent TUI has open, so a chat can
 // take it over (mod new-chat continueAsChat, via `herdr-chat-host tui-session`).
 // Each agent's module says how it finds it (providers/index.ts `tuiSession`).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { IS_WIN } from "../platform.ts";
 import type { Proc } from "../process.ts";
 
 export type { Proc };
+
+/** A path through its symlinks (as lsof and a TUI's cwd name it), else as it is. */
+export function realPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+/**
+ * The session files of a TUI's folder written since it started, newest first: for an agent whose TUI's file
+ * isn't known from its process (Codex on the shared daemon, any agent where open files can't be read).
+ * `cwdOf`: the folder a file's session belongs to, null when it doesn't say.
+ */
+export function sessionsSince(files: { path: string; mtime: number }[], since: number, cwd: string, cwdOf: (path: string) => string | null): string[] {
+  const here = realPath(cwd);
+  return files
+    .filter((f) => f.mtime >= since)
+    .sort((a, b) => b.mtime - a.mtime)
+    .filter((f) => {
+      const c = cwdOf(f.path);
+      return c !== null && realPath(c) === here;
+    })
+    .map((f) => f.path);
+}
 
 /**
  * session: the file a chat resumes; model ("provider/id") and thinking: the

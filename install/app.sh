@@ -31,12 +31,13 @@
 #   - checks Herdr's and herdr-core's versions against the tested ones
 #     (package.json "herdr"): newer warns, older than the minimum is refused
 #   - runs `herdr-app check` on each mod before changing anything else
-#   - chat-agents and chat-menu get their install-time copy of Herdr's shipped
-#     agents list and right-click menu (install/mods.ts); one whose shipped mod
-#     changed shape is left out, with the reason
+#   - chat-agents, chat-side and chat-menu get their install-time copy of Herdr's
+#     shipped agents list, sheet-side sidebar and right-click menu (install/mods.ts);
+#     one whose shipped mod changed shape is left out, with the reason
 #   - your layout (the personal one on screen, else your copy of Herdr's, else
-#     a clone): its agents block shows chat-agents (a chat sub-agent's click
-#     opens the chat), its root terminal_menu is chat-menu (Open as chat,
+#     a clone): its agents block shows chat-agents, or chat-side where it's
+#     sheet-side's agents part (a chat sub-agent's click opens the chat, a
+#     focused chat's agent is highlighted), its root terminal_menu is chat-menu (Open as chat,
 #     Continue as chat), its floating list gets an empty new-chat block (the
 #     new-chat.* commands); recorded in data/herdr-chat/install-layout.json.
 #     A slot another plugin holds is left to it, with what that costs
@@ -84,7 +85,7 @@ TPL_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/templates"
 # Windows: herdr-core keeps its config in %APPDATA%/herdr-core (hc templates reads that folder).
 [ -z "$WIN" ] || [ -n "${XDG_CONFIG_HOME:-}" ] || TPL_DIR="$(cygpath -u "$APPDATA")/herdr-core/templates"
 TPL_MARK="installed-by: herdr-chat"
-PROVIDERS="pi claude codex agy"
+PROVIDERS="pi claude codex agy omp"
 while [ $# -gt 0 ]; do
   case "$1" in
     --uninstall) UNINSTALL=1 ;;
@@ -107,7 +108,7 @@ for d in "$ROOT"/herdr-app/mods/*/; do [ -f "$d/mod.json" ] && MODS+=("$(basenam
 ours() { [ ! -e "$1" ] || [ -f "$1/$MARK" ]; }
 
 if [ "$UNINSTALL" = 1 ]; then
-  # The layout first: it must stop naming chat-agents / chat-menu before they go.
+  # The layout first: it must stop naming chat-agents / chat-side / chat-menu before they go.
   node "$ROOT/install/layout.$EXT" uninstall "$APP_HOME" || die "the layout couldn't be restored; nothing else removed"
   for p in $PROVIDERS; do
     f="$TPL_DIR/$p-chat.md"
@@ -141,7 +142,7 @@ for p in $PROVIDERS; do
   printf -v "BIN_$p" '%s' "$path"
   [ -z "$path" ] || AGENTS_FOUND+=("$p")
 done
-[ "${#AGENTS_FOUND[@]}" -gt 0 ] || die "no agent on PATH: install Pi (pi), Claude Code (claude), Codex (codex) or Antigravity (agy) first"
+[ "${#AGENTS_FOUND[@]}" -gt 0 ] || die "no agent on PATH: install Pi (pi), Claude Code (claude), Codex (codex), Antigravity (agy) or omp (omp) first"
 APP="${HERDR_APP_BIN:-$(command -v herdr-app || true)}"
 [ -n "$APP" ] || for c in /Applications/*.app/Contents/MacOS/Herdr; do [ -x "$c" ] && APP="$c" && break; done
 [ -n "$APP" ] || die "herdr-app not found (set HERDR_APP_BIN)"
@@ -165,12 +166,14 @@ for m in "${MODS[@]}"; do
   cp -R "$ROOT/herdr-app/mods/$m" "$STAGE/$m"
   touch "$STAGE/$m/$MARK"
 done
-# chat-agents / chat-menu: the shipped agents list and menu they extend, copied now (install/mods.ts checks them).
+# chat-agents / chat-side / chat-menu: the shipped agents lists and menu they extend, copied now (install/mods.ts checks them).
 bases=$("$NODE" "$ROOT/install/mods.$EXT" bases "$APP_HOME/mods" "$STAGE") || die "install/mods.$EXT failed"
 KEEP=()
 for m in "${MODS[@]}"; do
   why=$("$NODE" -e 'const r=JSON.parse(process.argv[1]); process.stdout.write(r[process.argv[2]] ?? "")' "$bases" "$m")
-  if [ -n "$why" ] && [ "$why" != ok ]; then
+  if [ "${why#absent: }" != "$why" ]; then
+    rm -rf "$STAGE/$m" # what it extends isn't in this Herdr: nothing to say
+  elif [ -n "$why" ] && [ "$why" != ok ]; then
     say "not installing mods/$m: Herdr $APP_VER changed what it copies: $why (sub-agents keep Herdr's own behaviour there; tell herdr-chat which Herdr this was)"
     rm -rf "$STAGE/$m"
   else KEEP+=("$m"); fi
@@ -186,10 +189,10 @@ BUILD=$("$NODE" "$ROOT/host/main.$EXT" build | "$NODE" -e 'process.stdout.write(
 CHANNEL=$([ -n "${HERDR_CHAT_INSTALL_CMD:-}" ] && [ "$EXT" = js ] && echo release || echo clone)
 # installedAt: a chat whose host started before it, on another build, runs older code.
 # shell (Windows only): Git Bash's bash, which runs the update command (new-chat/update.js): there's no /bin/sh.
-"$NODE" -e 'const [path, host, node, hc, version, build, channel, update, pi, claude, codex, agy, shell] = process.argv.slice(1);
-const agents = Object.fromEntries(Object.entries({ pi, claude, codex, agy }).filter(([, v]) => v));
+"$NODE" -e 'const [path, host, node, hc, version, build, channel, update, pi, claude, codex, agy, omp, shell] = process.argv.slice(1);
+const agents = Object.fromEntries(Object.entries({ pi, claude, codex, agy, omp }).filter(([, v]) => v));
 require("fs").writeFileSync(path, JSON.stringify({ host, node, hc, version, build, installedAt: Date.now(), channel, update, ...agents, ...(shell ? { shell } : {}) }, null, 2) + "\n")' \
-  "$STAGE/chat/config.json" "$(native "$LINK/bin/$HOST_ENTRY")" "$(native "$NODE")" "$(native "$HC")" "$VERSION" "$BUILD" "$CHANNEL" "$INSTALL_CMD" "$(native "$BIN_pi")" "$(native "$BIN_claude")" "$(native "$BIN_codex")" "$(native "$BIN_agy")" "${WIN:+$(native "$(command -v bash)")}"
+  "$STAGE/chat/config.json" "$(native "$LINK/bin/$HOST_ENTRY")" "$(native "$NODE")" "$(native "$HC")" "$VERSION" "$BUILD" "$CHANNEL" "$INSTALL_CMD" "$(native "$BIN_pi")" "$(native "$BIN_claude")" "$(native "$BIN_codex")" "$(native "$BIN_agy")" "$(native "$BIN_omp")" "${WIN:+$(native "$(command -v bash)")}"
 for m in "${MODS[@]}"; do
   "$APP" check "$STAGE/$m" >/dev/null 2>&1 || { "$APP" check "$STAGE/$m" || true; die "mods/$m failed herdr-app check; nothing installed"; }
 done
@@ -208,6 +211,7 @@ S_LAYOUT="left as it is (--no-layout)" S_NOTES="none (--no-subagents)" S_TEMPLAT
 if [ "$LAYOUT" = 1 ]; then
   args=()
   has_mod chat-agents || args+=(--no-agents)
+  has_mod chat-side || args+=(--no-side)
   has_mod chat-menu || args+=(--no-menu)
   if out=$("$NODE" "$ROOT/install/layout.$EXT" install "$APP_HOME" --app "$APP" "${args[@]+"${args[@]}"}" "${TAKE[@]+"${TAKE[@]}"}"); then
     printf '%s\n' "$out"
@@ -234,7 +238,7 @@ if [ "$SUBAGENTS" = 1 ]; then
     f="$TPL_DIR/$p-chat.md"
     if [ -f "$f" ] && ! grep -qx "$TPL_MARK" "$f"; then say "$f exists and isn't herdr-chat's; not touching it"; continue; fi
     wrote+=("$p-chat")
-    case "$p" in pi) name="Pi" ;; claude) name="Claude Code" ;; codex) name="Codex" ;; agy) name="Antigravity" ;; esac
+    case "$p" in pi) name="Pi" ;; claude) name="Claude Code" ;; codex) name="Codex" ;; agy) name="Antigravity" ;; omp) name="omp" ;; esac
     cat >"$f" <<TPL
 ---
 description: $name as a sub-agent the person can open as a chat in Herdr (its row in the agents list). Give it the task in hc run.
