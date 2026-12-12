@@ -26,6 +26,11 @@ export const CLAUDE_PERMISSION_MODES: PermissionMode[] = [
   { id: "plan", label: "Plan", description: "Read and plan only, no changes" },
   { id: "auto", label: "Auto", description: "Decide per tool call" },
 ];
+/** Offered only to a user who opted in (see the constructor): Claude Code needs a launch flag for it. */
+const BYPASS: PermissionMode = { id: "bypassPermissions", label: "Bypass", description: "No permission prompts; edits and commands run without asking" };
+/** The launch flag that lets a session enter bypass; `--dangerously-skip-permissions` also starts in it. */
+const ALLOW_BYPASS = "--allow-dangerously-skip-permissions";
+const BYPASS_FLAGS = [ALLOW_BYPASS, "--dangerously-skip-permissions"];
 const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 /** Commands that only work in the TUI (or make no sense here); the slash menu hides them. */
 // Claude Code's commands that work only in its TUI (with `terminal_slash_commands`
@@ -39,6 +44,8 @@ const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v
 const STALL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_STALL_MS, 90_000);
 const INTERRUPT_MS = () => num(process.env.HERDR_CHAT_CLAUDE_INTERRUPT_MS, 8_000);
 const POLL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_POLL_MS, 1_000);
+/** How long an in-process /clear may take before the CLI is restarted instead. */
+const CLEAR_MS = () => num(process.env.HERDR_CHAT_CLAUDE_CLEAR_MS, 15_000);
 /** A model without its context suffix: `opus[1m]` → `opus`, `claude-opus-5-5[1m]` → `claude-opus-5-5`. */
 const withoutContext = (model: string) => model.replace(/\[[^\]]+\]$/, "");
 /** A supportedModels entry's name as the chip and picker show it: "Sonnet 5.5 (recommended)" → "Sonnet 5.5". */
@@ -53,7 +60,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly name = "Claude Code";
   readonly tools = CLAUDE_TOOLS;
   readonly capabilities: Capabilities = {
-    steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES,
+    steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES, // per instance: the constructor sets it
     extensionUi: false, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true,
   };
   private opts: AdapterOptions;
@@ -87,6 +94,10 @@ export class ClaudeAdapter implements ProviderAdapter {
   private settleTimer: NodeJS.Timeout | null = null;
   private interruptTimer: NodeJS.Timeout | null = null;
   private compactWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
+  // An in-process /clear in flight: `init` carries the new session id, the `local_command: "clear"` result ends it.
+  private clearWaiter: { from: string | null; resolve: () => void; reject: (e: Error) => void } | null = null;
+  /** Bypass is in the modes and the CLI launches allowing it (the user opted in). */
+  private allowBypass = false;
 
   constructor(opts: AdapterOptions) {
     // `-- --model haiku` on the host's command line: the starting model, which /model can change later.
@@ -100,9 +111,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.opts = { ...opts, args };
     const s = readUserSettings();
     this.effort = s.effortLevel && EFFORT_LEVELS.includes(s.effortLevel) ? s.effortLevel : null;
-    // The user's default may be anything (even "auto"); pass it explicitly, and never a bypass mode we can't offer.
+    // Bypass is offered only to a user who opted in: their default is bypass, or their `claude.args` already
+    // allow it; never when their settings disable it. The CLI then launches with ALLOW_BYPASS (start()).
+    this.allowBypass = !s.bypassDisabled && (s.defaultMode === BYPASS.id || args.some((a) => BYPASS_FLAGS.includes(a)));
+    this.capabilities.permissionModes = this.allowBypass ? [...CLAUDE_PERMISSION_MODES, BYPASS] : [...CLAUDE_PERMISSION_MODES];
+    // The user's default may be anything (even "auto"); pass it explicitly, and never a mode we don't offer.
     const want = s.defaultMode;
-    this.permissionMode = want && CLAUDE_PERMISSION_MODES.some((m) => m.id === want) ? want : "default";
+    this.permissionMode = want && this.capabilities.permissionModes.some((m) => m.id === want) ? want : "default";
   }
 
   get alive(): boolean {
@@ -149,6 +164,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       "--permission-mode", this.permissionMode, "--thinking-display", "summarized",
       ...(this.modelValue ? ["--model", this.modelValue] : []),
       ...(this.effort ? ["--effort", this.effort] : []),
+      ...(this.allowBypass && !this.opts.args.some((a) => BYPASS_FLAGS.includes(a)) ? [ALLOW_BYPASS] : []),
       ...(fork ? ["--resume", fork.from, "--fork-session", "--session-id", id, "--resume-session-at", fork.at] : resume ? ["--resume", id] : ["--session-id", id]),
       ...this.opts.args,
     ];
@@ -181,6 +197,11 @@ export class ClaudeAdapter implements ProviderAdapter {
     const version = typeof init.claude_code_version === "string" ? init.claude_code_version : null;
     this.emit({ type: "version", version });
     if (typeof init.current_permission_mode === "string") {
+      // Asked for bypass and didn't get it: something we don't read (managed settings) disables it; stop offering it.
+      if (this.permissionMode === BYPASS.id && init.current_permission_mode !== BYPASS.id) {
+        this.withdrawBypass();
+        this.permissionMode = init.current_permission_mode;
+      }
       this.mapper.permissionMode = init.current_permission_mode;
       this.emit({ type: "permission_mode", mode: init.current_permission_mode });
     } else this.emit({ type: "permission_mode", mode: this.permissionMode });
@@ -236,6 +257,12 @@ export class ClaudeAdapter implements ProviderAdapter {
     return alias ? displayName(alias) : OPUSPLAN;
   }
 
+  private withdrawBypass(): void {
+    this.allowBypass = false;
+    this.capabilities.permissionModes = this.capabilities.permissionModes.filter((m) => m.id !== BYPASS.id);
+    this.emit({ type: "capabilities", capabilities: { permissionModes: this.capabilities.permissionModes } });
+  }
+
   /** A permission-mode change, from the chat or the CLI: opusplan's model follows it. */
   private emitPermissionMode(mode: string | null): void {
     this.emit({ type: "permission_mode", mode });
@@ -265,16 +292,39 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private stopTimers(): void {
-    for (const t of this.tasks.values()) clearInterval(t.timer);
-    this.tasks.clear();
-    this.liveOutput.clear();
-    for (const t of [this.watchdog, this.settleTimer, this.interruptTimer]) if (t) clearTimeout(t);
-    this.watchdog = this.settleTimer = this.interruptTimer = null;
-    this.asks.clear();
+    this.endSessionState();
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
     if (this.compactWaiter) {
       this.compactWaiter.reject(new Error("Claude Code stopped"));
       this.compactWaiter = null;
     }
+    if (this.clearWaiter) {
+      this.clearWaiter.reject(new Error("Claude Code stopped"));
+      this.clearWaiter = null;
+    }
+  }
+
+  /** What belongs to one session of the process: its tasks, live output, asks, and the settle and interrupt timers. */
+  private endSessionState(): void {
+    for (const t of this.tasks.values()) clearInterval(t.timer);
+    this.tasks.clear();
+    this.liveOutput.clear();
+    for (const t of [this.settleTimer, this.interruptTimer]) if (t) clearTimeout(t);
+    this.settleTimer = this.interruptTimer = null;
+    this.asks.clear();
+  }
+
+  /**
+   * The cost of the session /clear ended. The CLI's `total_cost_usd` is per process; if /clear starts it again
+   * (its result's total is below the old one), what the old session cost goes into costBase. A result without a
+   * total is taken as a reset too, as the TUI's /clear starts its cost again.
+   */
+  private bankClearedCost(rec: Rec): void {
+    const total = typeof rec.total_cost_usd === "number" ? rec.total_cost_usd : 0;
+    if (total >= this.mapper.totalCost) return;
+    this.costBase += this.mapper.totalCost;
+    this.mapper.totalCost = 0;
   }
 
   /** Stall watchdog: a run with no record for a while (and nothing for the user to answer) gets a warning. */
@@ -321,9 +371,23 @@ export class ClaudeAdapter implements ProviderAdapter {
       case "system":
         this.onSystem(rec);
         break;
+      case "result":
+        if (this.clearWaiter) this.bankClearedCost(rec);
+        break;
     }
     const before = this.mapper.running;
     for (const ev of this.mapper.map(rec)) this.forward(ev);
+    // The result after our /clear ends it (nothing else is in flight: newSession only clears an idle CLI).
+    if (rec.type === "result" && this.clearWaiter) {
+      const w = this.clearWaiter;
+      this.clearWaiter = null;
+      this.mapper.clearOwn = false;
+      // The hidden run ends here, so a prompt sent right after gets its own run start and settle.
+      for (const ev of this.mapper.settle()) this.forward(ev);
+      // No init with a new id: the CLI didn't start a new session in process (or said so in a way we don't know).
+      if (this.mapper.sessionId === w.from) w.reject(new Error("Claude Code kept the old session on /clear"));
+      else w.resolve();
+    }
     if (before && !this.mapper.running && this.interruptTimer) {
       clearTimeout(this.interruptTimer);
       this.interruptTimer = null;
@@ -366,6 +430,12 @@ export class ClaudeAdapter implements ProviderAdapter {
   private onSystem(rec: Rec): void {
     switch (rec.subtype) {
       case "init": {
+        // An in-process /clear: the CLI keeps running and starts a new session under a new id.
+        if (this.clearWaiter && typeof rec.session_id === "string" && rec.session_id !== this.sessionId) {
+          this.sessionId = this.mapper.sessionId = rec.session_id;
+          this.file = sessionPath(this.opts.cwd, rec.session_id);
+          this.emit({ type: "session", id: rec.session_id, file: this.file, name: null });
+        }
         if (typeof rec.model === "string" && rec.model !== this.mapper.initModel) {
           this.mapper.initModel = rec.model;
           this.emitModel();
@@ -692,8 +762,44 @@ export class ClaudeAdapter implements ProviderAdapter {
     });
   }
 
+  /**
+   * /clear inside the running CLI, as its TUI does: no process stop (up to 2.5 s) and no
+   * respawn (about 1 s). A restart instead when the CLI has stopped, is still in a run (an interrupted turn's
+   * tail would land in the new session), doesn't finish in time, or keeps the old session.
+   */
   async newSession(): Promise<void> {
-    await this.restart(null);
+    const p = this.proc;
+    if (!p || p.exited || this.mapper.running) return this.restart(null);
+    try {
+      await this.clearInProcess(p);
+    } catch (e) {
+      // The agent stopped meanwhile (the chat stopped it, or it exited): that is the chat's to handle, not a restart.
+      if (this.proc !== p) throw e;
+      await this.restart(null);
+    }
+  }
+
+  private clearInProcess(p: ClaudeProcess): Promise<void> {
+    // What the old session left behind goes, as a restart would drop it; the process's settings stay.
+    this.endSessionState();
+    this.forked = null;
+    const from = this.sessionId;
+    this.mapper = this.mapper.forNewSession();
+    // Our /clear is a new session, not a run: no "started a run on its own", no "finished".
+    this.mapper.clearOwn = true;
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.clearWaiter === w) this.clearWaiter = null;
+        reject(new Error("Claude Code did not finish /clear"));
+      }, CLEAR_MS());
+      const w = {
+        from,
+        resolve: () => (clearTimeout(timer), resolve()),
+        reject: (e: Error) => (clearTimeout(timer), reject(e)),
+      };
+      this.clearWaiter = w;
+      p.write({ type: "user", message: { role: "user", content: "/clear" }, parent_tool_use_id: null, uuid: randomUUID(), priority: "next" });
+    });
   }
 
   /** Claude Code would refuse it (`claude -p --resume` exits 1), and only once this chat's own agent had stopped. */
@@ -723,8 +829,12 @@ export class ClaudeAdapter implements ProviderAdapter {
     const from = this.file && existsSync(this.file) ? this.file : null;
     const p = from ? forkPoints(from).find((x) => x.id === point) : undefined;
     if (!from || !p || !this.sessionId) throw new Error("That message isn't in this session any more");
-    if (p.at) this.forked = { from: this.sessionId, fromFile: from, at: p.at, file: sessionPath(this.opts.cwd, randomUUID()) };
-    await this.restart(p.at ? this.forked!.file : null);
+    if (!p.at) {
+      await this.newSession();
+      return { text: p.text };
+    }
+    this.forked = { from: this.sessionId, fromFile: from, at: p.at, file: sessionPath(this.opts.cwd, randomUUID()) };
+    await this.restart(this.forked.file);
     return { text: p.text };
   }
 }

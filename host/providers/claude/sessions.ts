@@ -87,6 +87,8 @@ export function promptText(r: Rec): string | null {
     if (!text && !c.some((b: Rec) => b?.type === "image")) return null;
   } else return null;
   const cmd = /^<command-name>\/?([^<]*)<\/command-name>[\s\S]*?(?:<command-args>([\s\S]*?)<\/command-args>)?/.exec(text.trim());
+  // A /clear isn't a prompt: the CLI writes it at the top of the transcript it starts, as that session's birth mark.
+  if (cmd && cmd[1]!.trim() === "clear") return null;
   if (cmd) return `/${cmd[1]!.trim()}${cmd[2]?.trim() ? " " + cmd[2].trim() : ""}`;
   if (/^<local-command-(stdout|stderr|caveat)>/.test(text.trim())) return null;
   if (/^\[Request interrupted by user/.test(text.trim())) return null;
@@ -160,13 +162,14 @@ export function liveHolder(sessionId: string, exceptPid?: number): { pid: number
 }
 
 /**
- * `effortLevel` and `permissions.defaultMode` from the user's settings, if set, and
+ * `effortLevel`, `permissions.defaultMode` and whether `permissions.disableBypassPermissionsMode`
+ * turns bypass off, from the user's settings, if set, and
  * `model`: the model Claude Code starts on without `--model`, in its order: the
  * settings' `env.ANTHROPIC_MODEL` (the env block overrides the process env), then
  * our env's `ANTHROPIC_MODEL` (the CLI inherits it), then the settings' `model`.
  * Project settings can still override it; the CLI's init reports what it really runs.
  */
-export function readUserSettings(): { effortLevel?: string; defaultMode?: string; model?: string } {
+export function readUserSettings(): { effortLevel?: string; defaultMode?: string; bypassDisabled?: boolean; model?: string } {
   let s: Rec = {};
   try {
     s = JSON.parse(readFileSync(join(configDir(), "settings.json"), "utf8")) ?? {};
@@ -176,6 +179,7 @@ export function readUserSettings(): { effortLevel?: string; defaultMode?: string
   return {
     ...(typeof s.effortLevel === "string" ? { effortLevel: s.effortLevel } : {}),
     ...(typeof s.permissions?.defaultMode === "string" ? { defaultMode: s.permissions.defaultMode } : {}),
+    ...(s.permissions?.disableBypassPermissionsMode === "disable" ? { bypassDisabled: true } : {}),
     ...(model ? { model } : {}),
   };
 }
