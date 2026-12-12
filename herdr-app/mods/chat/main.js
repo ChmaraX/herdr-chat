@@ -36,7 +36,7 @@ import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
-import { isReportCard, lineOf, planProgress, row, samePlan } from "./cards.js";
+import { lineOf, planProgress, row, samePlan } from "./cards.js";
 import { buildRows, cardLive, defaultOpen, groupCards } from "./rows.js";
 import { space } from "./space.js";
 import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
@@ -1550,8 +1550,7 @@ export default class HerdrChat extends View {
 
   // Edit and resend: the message's text back in the composer.
   editResend(it, cx) {
-    const env = /^\s*<hc from="[^"]*"[^>]*>([\s\S]*?)<\/hc>\s*$/.exec(it.text ?? "");
-    this.composer.set(env ? env[1] : typedText(it));
+    this.composer.set(typedText(it));
     this.composer.focus();
     this.debug.mark();
     cx.notify();
@@ -2092,7 +2091,7 @@ export default class HerdrChat extends View {
       windowActive: Boolean(appWindow()?.active), tabStatus: spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me?.tab)?.status ?? null, fallback: this.fallback, redirects: this.redirects ?? 0, redirectsFromRender: this.redirectsFromRender ?? 0, seenSent: this.seenSent ?? null,
       hostTab: host?.labels?.["herdr.tab"] ?? null, tabPanes: panes().filter((p) => p.tab === me?.tab).map((p) => ({ pane: p.pane, terminal: p.terminal, mod: p.mod ?? null })),
       shortcuts: this.keysReady ? shortcuts() : null, keyErrors: keyErrors, lastShortcut: this.lastShortcut ?? null, lastNewChat: this.lastNewChat ?? null,
-      reports: this.store.items.filter((it) => it.kind === "user" && isReportCard(it)).map((it) => it.id),
+      reports: this.store.items.filter((it) => it.kind === "user" && it.from).map((it) => it.id),
       place: this.place, zoomed: me?.zoomed ?? null, zoomedPane: panes().find((p) => p.tab === me?.tab && p.zoomed)?.pane ?? null, paneTitle: me?.title ?? null, name: this.displayName(),
       tabName: spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me?.tab)?.name ?? null, host: host ? { address: host.address, status: host.status } : null,
       hostPane: this.hostPane()?.pane ?? null, focusedPane: focused()?.pane ?? null,

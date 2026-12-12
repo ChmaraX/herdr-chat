@@ -208,7 +208,8 @@ Each item has `id` (stable for its lifetime), `kind` and `ts` (epoch ms).
 type Item =
   | { id; kind: "user"; ts; text: string; images: number; imagePaths?: string[];
       imageSizes?: ({ w: number; h: number } | null)[];   // v3.7: pixel size of each of imagePaths
-      source: "composer" | "external" | "queued" | "extension"; from?: string;
+      source: "composer" | "external" | "queued" | "extension";
+      from?: string;             // v3.11: who sent it when not the person: an `hc send` sender ("t7 review") or "an extension"
       skills?: { name: string; command: string; path?: string; body?: string }[];   // v3.8
       skill?: { name: string; command: string; path?: string; body?: string } }     // the first of skills, for mods before v3.8
   | { id; kind: "assistant"; ts; text: string; streaming: boolean;
@@ -366,7 +367,7 @@ commands, prompt templates and `skill:` commands.
   `ESC ] 7501 ; state=…:app=pi[:msg=<base64>] ESC \`.
 - **Input (stdin, raw mode, bracketed paste on with `ESC[?2004h`):** text
   pasted by `hc send` is submitted on `\r` as `send` with
-  `source: "external"`. A leading `<hc from="t7 name">…</hc>` sets `from`.
+  `source: "external"`. A leading `<hc from="t7 name">…</hc>` sets `from` (v3.11: the sender).
   `ESC` alone or `Ctrl-C` → `abort`.
 - **Title (stdout):** OSC 0 with the chat's title. That is the session name, else the extension `setTitle`, else the first user message trimmed to 60 chars, else "Pi". Herdr names notifications after it.
 - **Screen:** an append-only plain transcript for `hc read`:
@@ -740,6 +741,15 @@ historyPending: boolean;   // the agent is starting on a session whose history i
 - **The mod.** A snapshot with `historyPending` while the chat already shows a conversation (a restarted host: an update's restart, `healHost`, `/reload` on an outdated host) keeps the items on screen and takes only the state (`Store.held`). Patches meanwhile change only the state: the new host's item ids are its own. The next snapshot without it replaces the items. A chat that shows nothing yet takes the empty timeline as before.
 - **Large sessions.** Pi's `get_messages` answers the whole session on one line, which for a long one is over the 8 MiB record cap. The host frames Pi's output up to 64 MiB (`MAX_REPLY_BYTES`, framing.ts, as for Codex and Antigravity). An event over 8 MiB is still dropped as before.
 - **Pins.** A chat is in Herdr's agents list as its host's terminal, and a pin ends with its terminal. The mod remembers whether its host was pinned and pins the next host it gets (`keepPin`, main.js), however the old one ended.
+
+## v3.11: the sender of a user message
+
+- **The host decides it, once** (`host/sender.ts` `senderOf`, applied by the timeline as it adds a user item, live and from `history()`). A user item's `from` is set when the message is not the person's:
+  - an `hc send` sender: the one the host's terminal read from the paste's `<hc from="…">` envelope, else the envelope's when the text still carries one (an agent that got it another way, or its history);
+  - `"an extension"` for a message the agent's own route brought in (`source: "extension"`: a Pi extension's `sendUserMessage`, a Codex sub-thread's message, a message the agent woke itself with).
+  Without `from`, the person sent it (`composer`, `external` typed in the agent's TUI, `queued`).
+- **The envelope never reaches a client.** The host strips `<hc …>…</hc>` from a user item's `text`, and from queued texts (`queue.steering`, `queue.followUp`, the sender in `…From`).
+- **The mod follows one rule** (`cards.js` `user()`): a user item with `from` is a report card ("from t7 review", "from an extension"), folded to its first lines when long, its text one view per paragraph; else a bubble. The mod parses no message text. Before v3.11 a host sent extension messages without `from` (bubbles) and could send an `hc` envelope in `text`; a v3.11 mod shows such an envelope as text.
 
 ## v3.10: an update restarts the chats as they are opened (no wire change)
 

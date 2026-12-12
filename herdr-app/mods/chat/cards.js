@@ -11,7 +11,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, relTime, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
+import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, relTime, shortPath, skillsOf, spinner, thumbnail, typedText } from "./util.js";
 import { blocks, copyButton, diffView, markdown, outputBox, prose, textDiff } from "./rich.js";
 import { cardLive, defaultOpen, groupCards, groupSummary } from "./rows.js";
 import { SPACE } from "./space.js";
@@ -103,17 +103,14 @@ function hoverable(el, it, c) {
   return el.id(`msg-${it.id}`).on_hover((h, cx) => c.setHover(it.id, h, cx));
 }
 
+// A user message: from the person, a bubble; from another agent (`from`, which the host
+// sets: an `hc send` sender, or "an extension"), a report card.
 function user(it, c) {
+  if (it.from) return report(it, c);
   const t = c.t;
-  const env = unwrapHc(it.text);
-  const from = it.from ?? env.from;
-  const text = env.from ? env.text : it.text;
-  if (from) return report(it, from, text, c); // an `hc send` report (external, or queued first)
-  if (isReportCard(it)) return report(it, "an extension", text, c);
+  const text = it.text;
   const tags = [];
-  if (from) tags.push(h_flex().gap(4).items_center().child(icon("message", 11)).child(`from ${from}`));
-  else if (it.source === "external") tags.push(div().child("from outside"));
-  else if (it.source === "extension") tags.push(div().child("from an extension"));
+  if (it.source === "external") tags.push(div().child("from outside"));
   else if (it.source === "queued") tags.push(div().child("queued"));
   if (it.images) tags.push(h_flex().gap(4).items_center().child(icon("image", 11)).child(plural(it.images, "image")));
   // The actions sit left of the bubble, on its last line: no extra height.
@@ -121,13 +118,10 @@ function user(it, c) {
   // One TextView per paragraph, like an answer: a single one thousands of px tall flickers while it scrolls.
   const body = (key) => div().text_size(14).line_height(`${SPACE.lineH}px`).child(markdown(`md-${it.id}${key}`, text || " "));
   const skills = skillsOf(it);
-  // What the agent got for each skill opened, under the pills.
-  const skillBody = skills.flatMap((s, i) => (s.body && c.expanded.has(skillKey(it, i))
-    ? [div().pl(12).border_l_1().border_color(t.border).text_size(12.5).line_height("19px").text_color(t.muted).child(prose(`skill-${it.id}-${i}`, s.body))]
-    : []));
+  const skillBody = skillBodies(it, c);
   // Skills: their pills, then the message: beside them when that is one short line,
   // else under them (as the bubble's own rows: a nested column sizes the text too narrow).
-  const pills = () => h_flex().gap(6).flex_wrap().items_center().children(skills.map((s, i) => skillPill(it, s, i, c)));
+  const pills = () => skillPills(it, c);
   let content;
   if (!skills.length) content = [body("")];
   else if (!text) content = [pills(), ...skillBody];
@@ -159,43 +153,48 @@ function skillPill(it, s, i, c) {
     .when(Boolean(s.body), (e) => e.child(icon(open ? "chevron-up" : "chevron-down", 10)));
 }
 
-const REPORT_LINES = 10;
-const isLongReport = (text) => (text ?? "").split("\n").length > REPORT_LINES + 2 || (text ?? "").length > 1200;
-
-// Whether a user message draws as a report card (below), not a bubble: one another agent
-// sent with `hc send`, or a long one an extension pushed in (a subagent's hand-back) that
-// has no images or skills (the card draws neither: those stay bubbles). main.js's dump uses it.
-export function isReportCard(it) {
-  const env = unwrapHc(it.text);
-  if (it.from ?? env.from) return true;
-  return it.source === "extension" && !it.images && !it.imagePaths?.length && !skillsOf(it).length && isLongReport(it.text);
+// What the agent got for each skill opened, under the pills.
+function skillBodies(it, c) {
+  const t = c.t;
+  return skillsOf(it).flatMap((s, i) => (s.body && c.expanded.has(skillKey(it, i))
+    ? [div().pl(12).border_l_1().border_color(t.border).text_size(12.5).line_height("19px").text_color(t.muted).child(prose(`skill-${it.id}-${i}`, s.body))]
+    : []));
 }
 
-// A report card: a message another agent sent with `hc send` (a subagent's report,
-// `<hc from=…>`), or a long one from an extension. Left-aligned like the agent's side,
-// a card headed "↩ from t7 review" ("from an extension"), the body as markdown, folded
-// to its first lines when long (a click on the header or "Show all" opens it).
-function report(it, from, text, c) {
+const skillPills = (it, c) => h_flex().gap(6).flex_wrap().items_center().children(skillsOf(it).map((s, i) => skillPill(it, s, i, c)));
+
+const REPORT_LINES = 10;
+
+// A report card: a message from another agent (`from`: an `hc send` sender like "t7 review",
+// or "an extension": a Pi extension's message, a Codex sub-thread's). Left-aligned like the
+// agent's side, headed "↩ from t7 review", then its skills, the text as markdown and its
+// images. Folded to its first lines when long (a click on the header or "Show all" opens it).
+function report(it, c) {
   const t = c.t;
-  const lines = (text ?? "").split("\n");
-  const long = isLongReport(text);
+  const text = it.text ?? "";
+  const skills = skillsOf(it);
+  const lines = text.split("\n");
+  const long = lines.length > REPORT_LINES + 2 || text.length > 1200;
   const open = !long || c.expanded.has(`report:${it.id}`);
   const shown = open ? text : lines.slice(0, REPORT_LINES).join("\n").slice(0, 1000).trimEnd() + "\n\n…";
   // Its actions sit in the header (a click there doesn't fold the card): no row under it.
-  const acts = h_flex().id(`report-acts-${it.id}`).flex_none().on_click((_e, cx) => cx.stop_propagation()).child(actions(it, null, c, { text }));
+  const acts = h_flex().id(`report-acts-${it.id}`).flex_none().on_click((_e, cx) => cx.stop_propagation()).child(actions(it, null, c, { text: typedText(it) }));
+  const pics = images(it.imagePaths, it.imageSizes, it.id, c);
   return hoverable(v_flex(), it, c)
     .child(v_flex().id(`report-${it.id}`).w_full().rounded(10).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
       .child(h_flex().id(`report-head-${it.id}`).h(30).px(10).gap(7).items_center().text_size(12).text_color(t.muted)
         .when(long, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)))
         .child(icon("corner-up-right", 12).text_color(t.dim))
         .child(div().flex_none().child("from"))
-        .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(from))
+        .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(it.from))
         .child(acts)
         .when(long, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
           .child(open ? "Fold" : plural(lines.length, "line")).child(icon(open ? "chevron-up" : "chevron-down", 11)))))
-      .child(div().border_t_1().border_color(c.line).px(12).py(8).text_size(13.5).line_height("20px")
+      .child(v_flex().border_t_1().border_color(c.line).px(12).py(8).gap(6).text_size(13.5).line_height("20px")
+        .when(skills.length > 0, (e) => e.child(skillPills(it, c)).children(skillBodies(it, c)))
         // One TextView per paragraph, like an answer: a single one thousands of px tall flickers while it scrolls.
-        .child(markdown(`rp-${it.id}-${open ? 1 : 0}`, shown || " ")))
+        .when(Boolean(text) || !skills.length, (e) => e.child(markdown(`rp-${it.id}-${open ? 1 : 0}`, shown || " ")))
+        .children(pics ? [pics] : []))
       .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(11.5).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)).child("Show all"))));
 }
