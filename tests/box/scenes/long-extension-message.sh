@@ -65,11 +65,11 @@ PY
     ;;
   check)
     id=$(handback)
-    items() { app dbg "[i['id'] for i in d['items'] if i['kind'] == 'user' and $1]"; }
+    items() { app dbg "[i['id'] for i in d['items'] if i['kind'] == 'user' and ($1)]"; }
     reports=$(app dbg 'd["reports"]')
     short=$(items 'i["text"] == "Short note from an extension."' | jq -r '.[0]')
     shot=$(items 'i["text"].startswith("Screenshot note")' | jq -r '.[0]')
-    hc=$(items '"t9 lint" in i["text"] or i["from"] == "t9 lint"' | jq -r '.[0]')
+    hc=$(items 'i["from"] == "t9 lint" or "t9 lint" in i["text"]' | jq -r '.[0]')
     has() { echo "$reports" | jq -e --arg x "$1" 'index($x) != null' >/dev/null; }
     has "$id" || { echo "FAIL the 77-line hand-back from an extension is a bubble, not a card"; exit 1; }
     has "$hc" || { echo "FAIL the 30-line hc send report is not a card"; exit 1; }
