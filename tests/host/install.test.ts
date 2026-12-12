@@ -11,7 +11,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { ROOT } from "./harness.ts";
-import { agentsBase, writeBases } from "../../install/mods.ts";
+import { agentsBase, sideBase, writeBases } from "../../install/mods.ts";
 
 const LAYOUT = join(ROOT, "install", "layout.ts");
 
@@ -108,9 +108,18 @@ test("layout: Herdr's own layout on screen: the person's one copy is edited, nev
   assert.equal(JSON.parse(read(bare, "main")).terminal_menu, undefined);
 });
 
+// The shape of 0.1.14–0.1.20's render(): agents() goes to track(), then the rows read a.focused.
+const AGENTS_RENDER = `    let list = agents();
+    const now = Date.now();
+    this.track(list, now);
+    const row = (a) => h_flex().when(a.focused, (el) => el.bg(t.selected));
+    return v_flex().children(list.map(row));`;
+
 test("mods: the agents copy is installed only while a sub-agent row's click goes through peek()", () => {
   const shipped = (rowClick: string) => `import { View } from "gpui-kit";
 export default class Agents extends View {
+  track(list, now) {}
+
   peek(addr) {
     run("terminal.peek", { terminal: addr });
   }
@@ -121,7 +130,7 @@ export default class Agents extends View {
   }
 
   render(cx) {
-    return div();
+${AGENTS_RENDER}
   }
 }
 `;
@@ -142,6 +151,154 @@ export default class Agents extends View {
   assert.equal(r["chat-menu"], "ok");
   assert.ok(!existsSync(join(dir, "stage", "chat-agents", "agents-base.js")));
   assert.ok(existsSync(join(dir, "stage", "chat-menu", "menu-base.js")));
+});
+
+test("mods: the agents copy is installed only while its rows highlight from the list render() hands track()", () => {
+  const shipped = (render: string) => `import { View } from "gpui-kit";
+export default class Agents extends View {
+  track(list, now) {}
+
+  peek(addr) {
+    run("terminal.peek", { terminal: addr });
+  }
+
+  subRow(t, s) {
+    return h_flex().on_click(() => this.peek(s.t.address));
+  }
+
+  render(cx) {
+${render}
+  }
+}
+`;
+  assert.equal(agentsBase(shipped(AGENTS_RENDER)).ok, true);
+  const why = (render: string) => {
+    const r = agentsBase(shipped(render));
+    assert.equal(r.ok, false);
+    return (r as { why: string }).why;
+  };
+  // track() gets a copy, or no list at all: marking it wouldn't reach the rows.
+  assert.match(why(AGENTS_RENDER.replace("this.track(list, now)", "this.track([...list], now)")), /no longer hands agents\(\) to this\.track/);
+  assert.match(why(AGENTS_RENDER.replace("this.track(list, now);", "")), /no longer hands agents\(\) to this\.track/);
+  // The rows highlight from something else (focused().agent, say).
+  assert.match(why(AGENTS_RENDER.replace("a.focused", "a.address === shown")), /no longer highlight from a\.focused/);
+});
+
+// sheet-side (Herdr 0.1.19+), trimmed to what chat-side relies on: init() builds the agents part as an AgentList,
+// rows() hands agents() to track() before the rows read a.focused, and subRow() is one row whose click peeks.
+const SIDE_MAIN = `import { View, div } from "gpui-kit";
+import { AgentList, groupedBySpace } from "./agents.js";
+
+export default class SheetSide extends View {
+  init(_props, cx) {
+    this.part = props()?.part ?? "spaces";
+    if (this.part === "agents") {
+      this.agents = new AgentList(cx, true);
+    }
+  }
+
+  render() {
+    return div();
+  }
+}
+`;
+const SIDE_AGENTS = `export class AgentList {
+  track(list, now) {}
+
+  subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
+    return h_flex().id(\`helper-\${k.address}\`)
+      .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
+      .child(k.name);
+  }
+
+  rows(t, rail) {
+    const list = agents().map(agent => agent);
+    const now = Date.now();
+    this.track(list, now);
+    return list.map(a => h_flex().when(a.focused, el => el.bg(t.selected)));
+  }
+}
+`;
+const side = (edit: Partial<Record<"main.js" | "agents.js", string>> = {}) => ({ "main.js": SIDE_MAIN, "agents.js": SIDE_AGENTS, "sidebar.js": "export const SIDEBAR = {};\n", "mod.json": "{}\n", ...edit });
+
+test("mods: the sheet-side copy is installed only while its agents part keeps what chat-side overrides", () => {
+  const ok = sideBase(side());
+  assert.equal(ok.ok, true);
+  assert.deepEqual(Object.keys((ok as { files: object }).files).sort(), ["sheet-side-base/agents.js", "sheet-side-base/main.js", "sheet-side-base/mod.json", "sheet-side-base/sidebar.js"], "the whole folder, so its own imports resolve");
+  const why = (edit: Parameters<typeof side>[0]) => {
+    const r = sideBase(side(edit));
+    assert.equal(r.ok, false);
+    return (r as { why: string }).why;
+  };
+  assert.match(why({ "main.js": SIDE_MAIN.replace("new AgentList(", "new Agents(") }), /init\(\) no longer builds this\.agents as an AgentList/);
+  assert.match(why({ "agents.js": SIDE_AGENTS.replace("export class AgentList", "export class Agents") }), /no longer exports class AgentList/);
+  assert.match(why({ "agents.js": SIDE_AGENTS.replace("this.track(list, now)", "this.track([...list], now)") }), /no longer hands agents\(\) to this\.track/);
+  assert.match(why({ "agents.js": SIDE_AGENTS.replace("a.focused", "a.address === shown") }), /no longer highlight from a\.focused/);
+  // The click moves off the row (a button inside it), or stops peeking: chat-side's on_click wouldn't replace it.
+  assert.match(why({ "agents.js": SIDE_AGENTS.replace("return h_flex()", "const row = h_flex()").replace(".child(k.name);", ".child(k.name);\n    return row;") }), /subRow\(\) no longer returns one row whose click peeks/);
+  assert.match(why({ "agents.js": SIDE_AGENTS.replace('"terminal.peek"', '"terminal.open"') }), /subRow\(\) no longer returns one row whose click peeks/);
+});
+
+test("mods: writeBases copies sheet-side and chat-rules.js into chat-side; a Herdr without sheet-side leaves it out as absent", () => {
+  const dir = mkdtempSync(join(tmpdir(), "herdr-chat-bases-"));
+  const rules = join(dir, "chat-rules.js");
+  writeFileSync(rules, "export const rules = 1;\n");
+  for (const m of ["agents", "menu", "sheet-side"]) mkdirSync(join(dir, "shipped", m), { recursive: true });
+  for (const m of ["chat-agents", "chat-side", "chat-menu"]) mkdirSync(join(dir, "stage", m), { recursive: true });
+  writeFileSync(join(dir, "shipped", "agents", "main.js"), "no shape");
+  writeFileSync(join(dir, "shipped", "menu", "main.js"), "import { View } from \"gpui-kit\";\nexport default class Menu extends View {\n  render() {\n    return div();\n  }\n}\n");
+  for (const [f, text] of Object.entries(side())) writeFileSync(join(dir, "shipped", "sheet-side", f), text);
+  const r = writeBases(join(dir, "shipped"), join(dir, "stage"), rules);
+  assert.deepEqual([r["chat-side"], r["chat-menu"]], ["ok", "ok"]);
+  assert.notEqual(r["chat-agents"], "ok");
+  assert.equal(readFileSync(join(dir, "stage", "chat-side", "sheet-side-base", "agents.js"), "utf8").split("\n").slice(1).join("\n"), SIDE_AGENTS);
+  assert.equal(readFileSync(join(dir, "stage", "chat-side", "chat-rules.js"), "utf8"), "export const rules = 1;\n");
+  assert.ok(!existsSync(join(dir, "stage", "chat-agents", "chat-rules.js")), "a mod that fails its check gets nothing");
+  assert.ok(!existsSync(join(dir, "stage", "chat-menu", "chat-rules.js")), "chat-menu doesn't use the rules");
+
+  rmSync(join(dir, "shipped", "sheet-side"), { recursive: true });
+  assert.match(writeBases(join(dir, "shipped"), join(dir, "stage"), rules)["chat-side"]!, /^absent: /);
+});
+
+// Herdr 0.1.19+'s main: the sidebar is sheet-side, one block per part; only the agents part is ours.
+const sheetSide = () => ({
+  type: "row", id: "root", cloned_from: { name: "main", version: "0.1.20" },
+  children: [
+    { type: "column", id: "sidebar", size: { px: 268 }, children: [
+      { type: "block", id: "sidebar-top", content: { mod: "sheet-side", props: { part: "top" } } },
+      { type: "column", id: "sidebar-lists", children: [
+        { type: "block", id: "spaces", content: { mod: "sheet-side", props: { part: "spaces" } } },
+        { type: "block", id: "agents", content: { mod: "sheet-side", props: { part: "agents" } } },
+      ] },
+      { type: "block", id: "sidebar-footer", content: { mod: "sheet-side", props: { part: "foot" } } },
+    ] },
+    { type: "block", id: "main", content: { pane: { gap: 1 }, tab: "active" } },
+  ],
+});
+
+test("layout: sheet-side's agents block gets chat-side, its other parts stay; a second install changes nothing; uninstall gives back the same bytes", () => {
+  const h = home("main-mods", { "main-mods": sheetSide() });
+  const before = read(h, "main-mods");
+  assert.match(run("install", h), /layout main-mods: the agents list opens a chat sub-agent as the chat/);
+  const l = JSON.parse(read(h, "main-mods"));
+  assert.deepEqual(find(l, "agents").content, { mod: "chat-side", props: { part: "agents", replaces: { mod: "sheet-side", props: { part: "agents" } } } });
+  for (const id of ["sidebar-top", "spaces", "sidebar-footer"]) assert.deepEqual(find(l, id).content, find(sheetSide(), id).content, `${id} stays sheet-side`);
+  const once = read(h, "main-mods");
+  assert.match(run("install", h), /already opens chat sub-agents as chats/);
+  assert.equal(read(h, "main-mods"), once);
+  run("uninstall", h);
+  assert.equal(read(h, "main-mods"), before);
+});
+
+test("layout: without chat-side (--no-side: this Herdr's sheet-side failed its check) sheet-side's agents block is left as it is", () => {
+  const h = home("main-mods", { "main-mods": sheetSide() });
+  const out = run("install", h, "--no-side");
+  assert.match(out, /agents list left as it is/);
+  assert.deepEqual(find(JSON.parse(read(h, "main-mods")), "agents").content, { mod: "sheet-side", props: { part: "agents" } });
+  // The other list is still taken where a layout has it.
+  const old = home("main-mods", { "main-mods": personal() });
+  run("install", old, "--no-side");
+  assert.equal(find(JSON.parse(read(old, "main-mods")), "agents").content.mod, "chat-agents");
 });
 
 // --- keys: install/keys.ts ------------------------------------------------------------
@@ -311,7 +468,7 @@ test("install.sh: --no-subagents writes no templates and no notes; a plain insta
   mkdirSync(bin);
   const realApp = execFileSync("sh", ["-c", "command -v herdr-app"], { encoding: "utf8" }).trim();
   const appAs = (v: string) => { const f = join(bin, `herdr-app-${v}`); writeFileSync(f, `#!/bin/sh\n[ "$1" = --version ] && { echo 'herdr-app ${v}'; exit 0; }\nexec '${realApp}' "$@"\n`, { mode: 0o755 }); return f; };
-  for (const a of ["pi", "claude", "codex", "agy"]) writeFileSync(join(bin, a), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  for (const a of ["pi", "claude", "codex", "agy", "omp"]) writeFileSync(join(bin, a), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HERDR_APP_BIN: appAs("9.0.0"), HOME: join(d, "home"), HERDR_APP_HOME: app, XDG_CONFIG_HOME: join(d, "config"), XDG_DATA_HOME: join(d, "data"), PI_CODING_AGENT_DIR: join(d, "pi"), CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" };
   const sh = (...a: string[]) => {
     const r = spawnSync(join(ROOT, "install.sh"), a, { encoding: "utf8", env });
@@ -336,16 +493,16 @@ test("install.sh: --no-subagents writes no templates and no notes; a plain insta
   assert.ok(!existsSync(join(d, "pi", "AGENTS.md")) && readFileSync(join(d, "home", ".codex", "AGENTS.md"), "utf8") === "codex rules\n", "no notes");
 
   const out = sh();
-  for (const p of ["pi", "claude", "codex", "agy"]) assert.ok(existsSync(join(tpl, `${p}-chat.md`)), `${p}-chat template`);
+  for (const p of ["pi", "claude", "codex", "agy", "omp"]) assert.ok(existsSync(join(tpl, `${p}-chat.md`)), `${p}-chat template`);
   // Each agent install found, by path (a core terminal lacks the login PATH).
   const cfg = JSON.parse(readFileSync(join(app, "mods", "chat", "config.json"), "utf8"));
-  for (const p of ["pi", "claude", "codex", "agy"]) assert.equal(cfg[p], join(bin, p));
+  for (const p of ["pi", "claude", "codex", "agy", "omp"]) assert.equal(cfg[p], join(bin, p));
   assert.match(readFileSync(join(d, "pi", "AGENTS.md"), "utf8"), NOTE);
   assert.match(readFileSync(join(d, "home", ".codex", "AGENTS.md"), "utf8"), /^codex rules\n\n<!-- herdr-chat:subagents begin -->/);
   assert.match(out, /Claude Code: no .* \(not installed\)/);
   // The summary names what changed: the notes (Pi's and Codex's, not Claude Code's), the templates, the extension.
   assert.match(out, /^ {2}notes {6}\S*\/pi\/AGENTS\.md, ~\/\.codex\/AGENTS\.md$/m);
-  assert.match(out, /^ {2}templates  pi-chat claude-chat codex-chat agy-chat in /m);
+  assert.match(out, /^ {2}templates  pi-chat claude-chat codex-chat agy-chat omp-chat in /m);
   assert.match(out, /^ {2}extension  \S*\/pi\/extensions\/herdr-chat-lock\.ts /m);
   assert.ok(!existsSync(join(d, "home", ".claude")));
   assert.ok(JSON.parse(read(app, "mine")).floating.some((f: any) => f.content?.mod === "new-chat"), "new-chat's copy in the layout");

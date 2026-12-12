@@ -26,6 +26,11 @@ export const CLAUDE_PERMISSION_MODES: PermissionMode[] = [
   { id: "plan", label: "Plan", description: "Read and plan only, no changes" },
   { id: "auto", label: "Auto", description: "Decide per tool call" },
 ];
+/** Offered only to a user who opted in (see the constructor): Claude Code needs a launch flag for it. */
+const BYPASS: PermissionMode = { id: "bypassPermissions", label: "Bypass", description: "No permission prompts; edits and commands run without asking" };
+/** The launch flag that lets a session enter bypass; `--dangerously-skip-permissions` also starts in it. */
+const ALLOW_BYPASS = "--allow-dangerously-skip-permissions";
+const BYPASS_FLAGS = [ALLOW_BYPASS, "--dangerously-skip-permissions"];
 const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 /** Commands that only work in the TUI (or make no sense here); the slash menu hides them. */
 // Claude Code's commands that work only in its TUI (with `terminal_slash_commands`
@@ -53,7 +58,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly name = "Claude Code";
   readonly tools = CLAUDE_TOOLS;
   readonly capabilities: Capabilities = {
-    steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES,
+    steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES, // per instance: the constructor sets it
     extensionUi: false, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true,
   };
   private opts: AdapterOptions;
@@ -87,6 +92,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   private settleTimer: NodeJS.Timeout | null = null;
   private interruptTimer: NodeJS.Timeout | null = null;
   private compactWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
+  /** Bypass is in the modes and the CLI launches allowing it (the user opted in). */
+  private allowBypass = false;
 
   constructor(opts: AdapterOptions) {
     // `-- --model haiku` on the host's command line: the starting model, which /model can change later.
@@ -100,9 +107,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.opts = { ...opts, args };
     const s = readUserSettings();
     this.effort = s.effortLevel && EFFORT_LEVELS.includes(s.effortLevel) ? s.effortLevel : null;
-    // The user's default may be anything (even "auto"); pass it explicitly, and never a bypass mode we can't offer.
+    // Bypass is offered only to a user who opted in: their default is bypass, or their `claude.args` already
+    // allow it; never when their settings disable it. The CLI then launches with ALLOW_BYPASS (start()).
+    this.allowBypass = !s.bypassDisabled && (s.defaultMode === BYPASS.id || args.some((a) => BYPASS_FLAGS.includes(a)));
+    this.capabilities.permissionModes = this.allowBypass ? [...CLAUDE_PERMISSION_MODES, BYPASS] : [...CLAUDE_PERMISSION_MODES];
+    // The user's default may be anything (even "auto"); pass it explicitly, and never a mode we don't offer.
     const want = s.defaultMode;
-    this.permissionMode = want && CLAUDE_PERMISSION_MODES.some((m) => m.id === want) ? want : "default";
+    this.permissionMode = want && this.capabilities.permissionModes.some((m) => m.id === want) ? want : "default";
   }
 
   get alive(): boolean {
@@ -149,6 +160,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       "--permission-mode", this.permissionMode, "--thinking-display", "summarized",
       ...(this.modelValue ? ["--model", this.modelValue] : []),
       ...(this.effort ? ["--effort", this.effort] : []),
+      ...(this.allowBypass && !this.opts.args.some((a) => BYPASS_FLAGS.includes(a)) ? [ALLOW_BYPASS] : []),
       ...(fork ? ["--resume", fork.from, "--fork-session", "--session-id", id, "--resume-session-at", fork.at] : resume ? ["--resume", id] : ["--session-id", id]),
       ...this.opts.args,
     ];
@@ -181,6 +193,11 @@ export class ClaudeAdapter implements ProviderAdapter {
     const version = typeof init.claude_code_version === "string" ? init.claude_code_version : null;
     this.emit({ type: "version", version });
     if (typeof init.current_permission_mode === "string") {
+      // Asked for bypass and didn't get it: something we don't read (managed settings) disables it; stop offering it.
+      if (this.permissionMode === BYPASS.id && init.current_permission_mode !== BYPASS.id) {
+        this.withdrawBypass();
+        this.permissionMode = init.current_permission_mode;
+      }
       this.mapper.permissionMode = init.current_permission_mode;
       this.emit({ type: "permission_mode", mode: init.current_permission_mode });
     } else this.emit({ type: "permission_mode", mode: this.permissionMode });
@@ -234,6 +251,12 @@ export class ClaudeAdapter implements ProviderAdapter {
     const target = this.opusplanTarget();
     if (target) return `${displayName(target)} · ${OPUSPLAN}`;
     return alias ? displayName(alias) : OPUSPLAN;
+  }
+
+  private withdrawBypass(): void {
+    this.allowBypass = false;
+    this.capabilities.permissionModes = this.capabilities.permissionModes.filter((m) => m.id !== BYPASS.id);
+    this.emit({ type: "capabilities", capabilities: { permissionModes: this.capabilities.permissionModes } });
   }
 
   /** A permission-mode change, from the chat or the CLI: opusplan's model follows it. */
