@@ -1,0 +1,8 @@
+#!/bin/sh
+# Rebuilds dist/ in the background when host/ changed between two refs ($1 old, $2 new), so
+# bin/herdr-chat-host (which runs an up-to-date build) keeps using it. Enable: git config core.hooksPath .githooks
+root=$(git rev-parse --show-toplevel) || exit 0
+[ -n "$1" ] && [ -n "$2" ] || exit 0
+git diff --quiet "$1" "$2" -- host package.json package-lock.json scripts 2>/dev/null && exit 0
+[ -x "$root/node_modules/.bin/esbuild" ] || exit 0
+( cd "$root" && npm run build >"$root/dist-build.log" 2>&1 ) &
