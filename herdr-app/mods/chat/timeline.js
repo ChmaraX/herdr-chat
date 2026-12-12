@@ -147,14 +147,15 @@ export class Timeline {
       const off = this.offsets.get(it.id);
       if (off !== undefined) {
         for (const [id, o] of this.offsets) if (o > off) this.offsets.set(id, o + h - was);
-        // A row whose top is above the view changed size: keep what's on screen still. One
-        // entirely above moves the view by the change, and so does one rewrapped to a new width
-        // (the rows below it stay, and a zoom there and back lands where it was). One that
-        // reaches into the view and changed its content grows downward (the text being read
-        // stays put, #91) and shrinks from the top (its bottom, where a "Show less" was just
-        // clicked, stays put).
-        const above = off < this.top && (off + was <= this.top || rewrapped || h < was);
-        if (!this.sticky && above) this.top += h - was;
+        // A row whose top is above the view changed size: keep what's on screen still.
+        const entirelyAbove = off + was <= this.top;
+        const straddles = off < this.top && !entirelyAbove;
+        // A straddling row keeps its bottom (the view moves) when it shrank (a "Show less" stays
+        // under the pointer), rewrapped to a new width (zoom, resize) or was first measured (its
+        // estimate corrected). Only one whose content grew keeps its top: it grows downward, and
+        // the text being read stays put (#91).
+        const keepsBottom = straddles && (h < was || rewrapped || old === undefined);
+        if (!this.sticky && (entirelyAbove || keepsBottom)) this.top += h - was;
       }
       // Sticky, a known row growing needs no redraw: it's pinned to the bottom.
       if (!this.sticky || old === undefined) cx.notify();
