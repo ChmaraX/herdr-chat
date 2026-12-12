@@ -60,6 +60,11 @@ To record a series (per-frame positions, wheel events), add keys to
 from its `seen` map so the file stays small. `debug/fps` adds the FPS overlay.
 Delete both files when done: the dump costs a write every 150 ms.
 
+`debug/period-on-double-space` turns on macOS's double-space period (two spaces
+after a word type ". ") on any platform, as the system setting does on macOS
+(`platform.js`, read once per app: restart the app after creating it). The test
+box's `period` flow uses it, and deletes it when done.
+
 ## 2. Make it do the thing, repeatably
 
 Mod commands are reachable from a shell: `herdr-app do 'chat.<command>'`

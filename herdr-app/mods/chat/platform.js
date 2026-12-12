@@ -3,6 +3,7 @@
 // desktop, and Ctrl+C and the other Ctrl editing keys are a text field's.
 
 import os from "os";
+import { appHome, exec, readTextFile } from "herdr";
 import { firstKeystroke } from "./chord.js";
 
 // The app's runtime says "macos" (not Node's "darwin").
@@ -14,6 +15,21 @@ const FIELD_KEYS = ["ctrl-a", "ctrl-c", "ctrl-x", "ctrl-v", "ctrl-z", "ctrl-y", 
   "ctrl-left", "ctrl-right", "ctrl-home", "ctrl-end", "ctrl-shift-left", "ctrl-shift-right", "ctrl-shift-home", "ctrl-shift-end",
   "ctrl-backspace", "ctrl-delete"];
 const fieldKeys = new Set(mac ? [] : FIELD_KEYS);
+
+// macOS's "Add period with double-space" (System Settings → Keyboard → Text Input): on unless the
+// person turned it off, off elsewhere. The file debug/period-on-double-space turns it on anywhere
+// (the Linux test box; it is connection.js's stateDir, not imported: this module stays a leaf). Read once per app.
+let periodSetting = null;
+async function readPeriodSetting() {
+  if ((await readTextFile(`${appHome()}/data/herdr-chat/debug/period-on-double-space`).catch(() => null)) !== null) return true;
+  if (!mac) return false;
+  try {
+    const r = await exec("defaults", ["read", "-g", "NSAutomaticPeriodSubstitutionEnabled"]);
+    return !(r.code === 0 && r.stdout.trim() === "0");
+  } catch {
+    return true; // unreadable: macOS's default, on
+  }
+}
 
 export const PLATFORM = {
   mac,
@@ -34,4 +50,6 @@ export const PLATFORM = {
   zoomScroll: mac ? "⌘ scroll" : "Ctrl+scroll",
   /** Whether a chord's first key is a text field's own (copy, select all…): the chat leaves it to the field. */
   fieldOwns: (chord) => fieldKeys.has(firstKeystroke(chord, mac)),
+  /** Whether two spaces after a word type ". " in text fields (macOS's setting): a promise, read once per app. */
+  periodOnDoubleSpace: () => (periodSetting ??= readPeriodSetting()),
 };

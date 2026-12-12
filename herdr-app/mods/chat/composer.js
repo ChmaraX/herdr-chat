@@ -16,10 +16,11 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { alpha, baseName, fileChip, icon, thumbnail } from "./util.js";
+import { alpha, baseName, editEnd, fileChip, icon, thumbnail } from "./util.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
 import { PLATFORM } from "./platform.js";
+import { DoubleSpacePeriod } from "./period.js";
 
 const CONTEXTS = ["HerdrChatMenu", "HerdrChatEmpty", "HerdrChatComposer", "HerdrChatAsk", "HerdrChatQuestions"];
 const CARDS = ["HerdrChatAsk", "HerdrChatQuestions"];
@@ -88,12 +89,14 @@ export class Composer {
     this.menu = null; // {kind: "slash"|"files", query, items, sel, start}
     this.history = null; // {list, i, text}
     this.focused = false;
+    this.period = new DoubleSpacePeriod(cx, this.ta);
     this.ta.on("change", (_e, cx) => {
       const before = this.value;
       this.value = this.ta.value();
       this.cursor = editEnd(before, this.value);
       if (this.history && this.value !== this.history.text) this.history = null;
       this.pillTyped(before);
+      this.periodTyped(before);
       onChange?.(cx);
     });
     this.ta.on("focus", (_e, cx) => { this.focused = true; cx.notify(); });
@@ -175,6 +178,13 @@ export class Composer {
     this.ta.replace_with_token(skillToken(s));
     this.ta.set_selected_range({ start: this.cursor, end: this.cursor });
     this.value = this.ta.value();
+  }
+
+  // macOS's double-space period (period.js). A skill pill is not a word: no period after one.
+  periodTyped(before) {
+    const pillBefore = this.tokens().some((t) => t.range.end === this.cursor - 2);
+    const now = this.period.typed(before, this.value, this.cursor, { word: !pillBefore });
+    if (now !== null) this.value = now;
   }
 
   // A skill picked from the menu: a pill in place of the "/query" being typed, then a space.
@@ -322,15 +332,6 @@ function skillPillEl(tok, t) {
   return h_flex().h(h).px(6).gap(4).items_center().rounded(5).text_size(12.5).font_medium()
     .bg(alpha(t.accent, tok.selected ? 0.3 : 0.14)).text_color(t.accent)
     .child(icon("book", 11.5)).child(tok.token.label ?? tok.token.text);
-}
-
-// Where an edit from `a` to `b` ends in `b`: after what was typed or pasted.
-function editEnd(a, b) {
-  let p = 0;
-  while (p < a.length && p < b.length && a[p] === b[p]) p++;
-  let s = 0;
-  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
-  return b.length - s;
 }
 
 function escapeRe(s) {
