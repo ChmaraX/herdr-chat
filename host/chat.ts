@@ -75,7 +75,7 @@ export type ChatState = {
   /** The agent's current plan (Timeline.plan), shown above the composer; null: none. */
   plan: Plan | null;
   usage: { contextTokens: number | null; contextWindow: number | null; percent: number | null; cost: number | null } | null;
-  /** The account's usage limits (Claude Code's and Codex's subscription windows), as last reported; null: none yet. */
+  /** The account's usage limits (a subscription's windows, as the agent reports them: the `limits` event); null: none yet. */
   limits: UsageLimit[] | null;
   queue: Queue;
   dialog: Dialog | null;

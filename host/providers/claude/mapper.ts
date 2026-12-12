@@ -33,19 +33,23 @@ const LIMIT_LABELS: Record<string, string> = { five_hour: "5h", seven_day: "week
  * time any of them moves. `utilization` is a fraction of the window (above 1
  * past the cap), `resetsAt` epoch seconds. Null when the record carries no
  * windows (API-key, Bedrock and Vertex sessions; Claude Code before
- * unifiedWindows): nothing to replace the last report with.
+ * unifiedWindows), and when it has windows but none readable: nothing to
+ * replace the last report with. [] only for an empty `unifiedWindows` (the
+ * account tracks none), which clears it.
  */
 export function limitsOf(info: Rec): UsageLimit[] | null {
   const windows: Rec | undefined = info.unifiedWindows;
   if (!windows || typeof windows !== "object") return null;
   const known = Object.keys(LIMIT_LABELS);
   const ids = [...known.filter((id) => id in windows), ...Object.keys(windows).filter((id) => !known.includes(id)).sort()];
-  return ids.flatMap((id) => {
+  if (!ids.length) return [];
+  const limits = ids.flatMap((id) => {
     const w: Rec | undefined = windows[id];
     if (!w || typeof w.utilization !== "number" || !Number.isFinite(w.utilization)) return [];
     const resetsAt = typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt) ? w.resetsAt * 1000 : null;
     return [{ id, label: LIMIT_LABELS[id] ?? id.replace(/_/g, " "), usedPercent: Math.round(w.utilization * 1000) / 10, resetsAt }];
   });
+  return limits.length ? limits : null;
 }
 
 export function imagesOf(content: unknown): ImageBlock[] {

@@ -16,12 +16,19 @@ const chipW = (text, max = Infinity) => Math.min(max, [...text].length) * 6.3 + 
 // How used a window is (the context, a usage limit): red past 90 %, amber past 75 %, else `base`.
 const usageColor = (pct, t, base) => (pct > 90 ? t.ansi1 : pct > 75 ? t.blocked : base);
 
-// The usage limits that fit in `room` px: the first two ("5h 12% · week 57%"), else the most
-// used alone, else none. {shown, text, w} or null.
+// The footer's reserve right of its left-hand chips (the gap before the send button): the limits
+// and the statuses both fit inside what it leaves.
+const FOOTER_RESERVE = 40;
+
+// The usage limits that fit in `room` px: two ("5h 12% · week 57%"), the first and the most used
+// one (the first two when the most used is among them, so a third window or a second source's at
+// 95 % is never hidden behind two calm ones), else the most used alone, else none.
+// {shown, text, w} or null.
 function fitLimits(limits, room) {
   if (!limits.length) return null;
   const most = limits.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
-  for (const shown of [limits.slice(0, 2), [most]]) {
+  const two = limits.slice(0, 2).includes(most) ? limits.slice(0, 2) : [limits[0], most];
+  for (const shown of [two, [most]]) {
     const text = shown.map((l) => `${l.label} ${Math.round(l.usedPercent)}%`).join(" · ");
     const w = chipW(text);
     if (w <= room) return { shown, text, w };
@@ -128,14 +135,14 @@ export function footerControls(v, t, { width }) {
   const chipsW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (modes.length ? (tier === "md" ? 80 : 100) : 0) + (u ? (cost != null ? 90 : 50) : 0);
   // The account's usage limits (a subscription's windows, as the agent reports them: protocol.md
   // v3.11), those not reset yet. The full tier only, as many as fit after the chips before them
-  // (fitLimits): they go before the cost and the context. Coloured by the most used one shown, as
-  // the ring is. settings.json `"limits": false` hides them.
+  // (fitLimits): they go before the cost and the context. Coloured by the most used window (always
+  // one of those shown), as the ring is. settings.json `"limits": false` hides them.
   const now = Date.now();
-  const limits = tier !== "full" || !v.showLimits ? [] : (s.limits ?? []).filter((l) => !l.resetsAt || l.resetsAt > now);
-  const fit = fitLimits(limits, width - chipsW - 12);
+  const limits = tier !== "full" || !v.limitsShown() ? [] : (s.limits ?? []).filter((l) => !l.resetsAt || l.resetsAt > now);
+  const fit = fitLimits(limits, width - chipsW - FOOTER_RESERVE);
   v.footerLimits = null; // (the dump: the chip's text and tooltip)
   if (fit) {
-    const top = Math.max(...fit.shown.map((l) => l.usedPercent));
+    const top = Math.max(...limits.map((l) => l.usedPercent));
     const tip = limitsTip(limits, v.providerName(), now);
     left.push(chipEl("chip-limits", t, { tip }).text_size(11.5).text_color(usageColor(top, t, t.dim)).child(fit.text));
     drawn.push("limits");
@@ -144,7 +151,7 @@ export function footerControls(v, t, { width }) {
   v.footerChips = drawn;
   // Statuses: as many chips as fit, then "+N".
   const leftW = chipsW + (fit ? fit.w : 0);
-  let room = tier === "xs" || tier === "sm" ? 0 : Math.max(0, width - leftW - 40);
+  let room = tier === "xs" || tier === "sm" ? 0 : Math.max(0, width - leftW - FOOTER_RESERVE);
   const list = caps?.extensionUi === false ? [] : v.visibleStatuses();
   const shown = [];
   for (const x of list) {

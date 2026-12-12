@@ -39,6 +39,8 @@ test("claude: rate_limit_event windows become state.limits; each report replaces
         { match: "second", steps: [rateLimit({ seven_day: { utilization: 0.6, resetsAt: RESET_WEEK, status: "allowed_warning", surpassedThreshold: 0.5 } }), { text: "two" }] },
         // An older Claude Code (or an API key): no windows, nothing to replace the last report with.
         { match: "third", steps: [rateLimit(undefined), { text: "three" }] },
+        // Windows, but none with a readable utilization: nothing to replace it with either (not a clear).
+        { match: "unreadable", steps: [rateLimit({ seven_day: { status: "allowed" } }), { text: "three and a half" }] },
         { match: "fourth", steps: [rateLimit({ seven_day: { utilization: 1.02, resetsAt: RESET_WEEK, status: "rejected", surpassedThreshold: 1 } }, "rejected"), { text: "four" }] },
       ],
     },
@@ -68,6 +70,10 @@ test("claude: rate_limit_event windows become state.limits; each report replaces
     await c.waitFor(answered("three"), 10_000);
     assert.deepEqual(c.state.limits, [{ id: "seven_day", label: "week", usedPercent: 60, resetsAt: RESET_WEEK * 1000 }]);
     assert.ok(!c.items.some((i) => i.kind === "notice" && /rate limited/.test(i.text)), "allowed and allowed_warning don't warn");
+
+    await c.req("send", { text: "unreadable" });
+    await c.waitFor(answered("three and a half"), 10_000);
+    assert.deepEqual(c.state.limits, [{ id: "seven_day", label: "week", usedPercent: 60, resetsAt: RESET_WEEK * 1000 }], "unreadable windows keep the last report");
 
     await c.req("send", { text: "fourth" });
     await c.waitFor(answered("four"), 10_000);
@@ -148,6 +154,8 @@ const REPORTS = {
     { id: "", label: "x", usedPercent: 1, resetsAt: null },
     { id: "neg", label: "neg", usedPercent: -3, resetsAt: null },
     { id: "when", label: "when", usedPercent: 5, resetsAt: "tomorrow" },
+    // Epoch seconds, not ms: it would read as a reset in 1970 (the chip would drop it as passed).
+    { id: "secs", label: "secs", usedPercent: 5, resetsAt: RESET_5H },
     null,
   ] },
   // Every entry malformed: the source's last report stands.

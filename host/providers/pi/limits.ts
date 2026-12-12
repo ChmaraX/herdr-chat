@@ -18,13 +18,16 @@ export function limitsBridge(): string | null {
   return existsSync(path) ? path : null;
 }
 
+/** A `resetsAt` below this (Sep 2001 in ms) is epoch seconds, not ms: dropped, not read as a reset in 1970. */
+const MIN_RESET_MS = 1e12;
+
 export type LimitsReport = { source: string; limits: UsageLimit[]; dropped: number };
 
 /**
  * One `usage:limits` report: `{source, limits: [{id, label, usedPercent, resetsAt}]}`. Null when
  * it isn't one at all (not JSON, no `source`, no `limits` list). An entry that isn't a usage limit
  * is dropped (and counted), never mended: an empty `id` or `label`, a `usedPercent` that isn't a
- * finite number of at least 0, a `resetsAt` that isn't ms since the epoch or null. A percentage
+ * finite number of at least 0, a `resetsAt` that isn't ms since the epoch (seconds included) or null. A percentage
  * past 100 stays: usage that ran past the cap.
  */
 export function parseLimitsReport(text: string): LimitsReport | null {
@@ -45,7 +48,7 @@ export function parseLimitsReport(text: string): LimitsReport | null {
       typeof id === "string" && id.trim() !== "" &&
       typeof label === "string" && label.trim() !== "" &&
       typeof usedPercent === "number" && Number.isFinite(usedPercent) && usedPercent >= 0 &&
-      (resetsAt === null || resetsAt === undefined || (typeof resetsAt === "number" && Number.isFinite(resetsAt) && resetsAt > 0));
+      (resetsAt === null || resetsAt === undefined || (typeof resetsAt === "number" && Number.isFinite(resetsAt) && resetsAt >= MIN_RESET_MS));
     if (valid) ok.push({ id, label: label.trim(), usedPercent, resetsAt: typeof resetsAt === "number" ? resetsAt : null, source: source.trim() });
   }
   return { source: source.trim(), limits: ok, dropped: limits.length - ok.length };

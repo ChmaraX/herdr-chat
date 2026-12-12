@@ -112,8 +112,6 @@ export default class HerdrChat extends View {
     this.widthPt = 0; // the chat's width as reported (window pt); `width` is in layout px
     this.homeDir = home();
     this.prefs = loadPrefs();
-    this.showCost = true; // settings.json's `"cost"` (readConfig showCost), read once (a new chat picks up a change)
-    this.showLimits = true; // settings.json's `"limits"` (readConfig showLimits), the same way
     this.place = null; // {pane, tab, space}: this chat's own pane, from the layout document (place.js)
     this.placeFrom = null; // "doc" | "guess" (no document to read)
     this.hide = null; // the host's pane in the layout document: {terminal, pane, hidden, …} (keepHostHidden)
@@ -129,14 +127,6 @@ export default class HerdrChat extends View {
       await loadShortcuts();
       keepKeys(cx);
       this.keysReady = true;
-      this.debug.mark();
-      cx.notify();
-    });
-    cx.spawn(async (cx) => {
-      const { showCost, showLimits } = await readConfig();
-      if (showCost && showLimits) return;
-      this.showCost = showCost;
-      this.showLimits = showLimits;
       this.debug.mark();
       cx.notify();
     });
@@ -1300,9 +1290,16 @@ export default class HerdrChat extends View {
     return this.store.state.capabilities ?? null;
   }
 
-  // Whether the cost shows (the footer's and each run's): the agent reports one and settings.json doesn't hide it.
+  // Whether the cost shows (the footer's and each run's): the agent reports one and settings.json doesn't hide it
+  // (`"cost": false`; readConfig, as the updater last read it: at start and on each welcome).
   costShown() {
-    return this.caps()?.cost !== false && this.showCost;
+    return this.caps()?.cost !== false && this.updater.cfg?.showCost !== false;
+  }
+
+  // Whether the usage limits chip may show: settings.json doesn't hide it (`"limits": false`). Not before the
+  // settings are read, so a restored chat's chip never flashes in and out.
+  limitsShown() {
+    return this.updater.cfg?.showLimits === true;
   }
 
   thinkingLevels() {

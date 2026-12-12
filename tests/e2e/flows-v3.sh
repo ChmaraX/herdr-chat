@@ -421,10 +421,8 @@ if want v3 || want claude; then
   plan_done strip-claude-done
 
   step "claude: settings.json \"cost\": false hides the cost in a new chat; the usage limits show after an answer"
-  python3 - "$STATE/settings.json" <<'EOF'
-import json, sys
-p = sys.argv[1]; s = json.load(open(p)); s["cost"] = False; json.dump(s, open(p, "w"), indent=1)
-EOF
+  settings_save
+  settings_set cost false
   CHAT=$(open_chat_p claude claude e2e)
   ready
   send_text "usage limits please"
@@ -436,10 +434,8 @@ EOF
   shot v3-7-claude-limits-no-cost 0.4
 
   step "claude: settings.json \"limits\": false hides the usage limits in a new chat"
-  python3 - "$STATE/settings.json" <<'EOF'
-import json, sys
-p = sys.argv[1]; s = json.load(open(p)); s.pop("cost", None); s["limits"] = False; json.dump(s, open(p, "w"), indent=1)
-EOF
+  settings_set cost
+  settings_set limits false
   CHAT=$(open_chat_p claude claude e2e)
   ready
   send_text "usage limits please"
@@ -448,10 +444,7 @@ EOF
   if needs_frames "the footer without limits (drawn)"; then
     expect '[ "$(d "\"limits\" not in d[\"footerChips\"] and \"cost\" in d[\"footerChips\"]")" = true ]' "no limits chip, the cost back ($(d 'd["footerChips"]'))" 5
   fi
-  python3 - "$STATE/settings.json" <<'EOF'
-import json, sys
-p = sys.argv[1]; s = json.load(open(p)); s.pop("limits", None); json.dump(s, open(p, "w"), indent=1)
-EOF
+  settings_restore
 fi
 
 # --- Codex (real host, fake-codex) ---------------------------------------------------------
