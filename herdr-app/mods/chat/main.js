@@ -33,7 +33,6 @@ import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
-import { enteredTab, mayTakeKeyboard } from "./focus.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
@@ -321,31 +320,27 @@ export default class HerdrChat extends View {
   }
 
   // The app hands the keyboard to the pane a moment after pane.focus: take
-  // it into the composer (or the open picker / dialog field) then.
-  refocus(cx) {
-    cx.timer.after(150, () => this.focusInput());
-    cx.timer.after(500, () => this.focusInput());
+  // it into the composer (or the open picker / dialog field) then, each
+  // time only while `ok()` still holds.
+  refocus(cx, ok = () => true) {
+    cx.timer.after(150, () => { if (ok()) this.focusInput(); });
+    cx.timer.after(500, () => { if (ok()) this.focusInput(); });
   }
 
-  // The switch to this chat's tab puts the keyboard where the chat takes it
-  // (focusInput: the open dialog's field, else the composer, whose keys drive
-  // a permission or question card), so the person can type or answer at once.
-  // Two steps (the app hands the keyboard a moment after the switch), each
-  // asked again: a menu or picker, a hand-off, the editor, another pane
-  // focused in the tab, or another tab shown since, and it keeps out.
+  // The switch to this chat's tab (seen in render, on the focus change, and in
+  // tick) puts the keyboard where focusInput puts it (the picker, the dialog's
+  // field, else the composer, whose keys drive a menu or a card), so the person
+  // can type at once. It keeps out when the window isn't active, another pane of
+  // the tab has the focus, or a hand-off or the editor has the keyboard.
   focusOnShow(cx) {
-    const ours = () => {
-      const me = this.myPane();
-      return mayTakeKeyboard({
-        shown: Boolean(me) && focused()?.tab === me.tab,
-        active: Boolean(appWindow()?.active),
-        focusedPane: focused()?.pane ?? null,
-        myPane: me?.pane ?? null,
-        busy: Boolean(this.picker || this.composer.menu || this.handoff || this.editorTerm || this.store.state.phase === "handoff"),
-      });
-    };
-    cx.timer.after(150, () => { if (ours()) this.focusInput(); });
-    cx.timer.after(500, () => { if (ours()) this.focusInput(); });
+    const me = this.myPane();
+    const shown = Boolean(me) && focused()?.tab === me.tab;
+    const entered = shown && !this.wasShown;
+    this.wasShown = shown;
+    if (!entered || this.peekMode) return;
+    const ours = () => Boolean(appWindow()?.active) && this.myPane()?.pane === focused()?.pane
+      && !this.handoff && !this.editorTerm && this.store.state.phase !== "handoff";
+    cx.spawn(async (cx) => this.refocus(cx, ours));
   }
 
   focusInput() {
@@ -367,8 +362,7 @@ export default class HerdrChat extends View {
     // Layout moves only while this tab is the shown one: a chat in a
     // background tab must never pull the person over to it.
     const shown = Boolean(me) && focused()?.tab === me.tab;
-    if (!this.sub && !this.peekMode && enteredTab(this.wasShown, shown)) this.focusOnShow(cx);
-    this.wasShown = shown;
+    this.focusOnShow(cx);
     if (!this.sub) {
       this.keepPin();
       if (this.healHost(cx)) changed = true;
@@ -2314,6 +2308,7 @@ export default class HerdrChat extends View {
     // The host's hidden pane took the focus (agent.focus, the agents list, cmd-]): a
     // focus change re-renders, so give it back now, not on the next tick.
     const fp = focused()?.pane;
+    this.focusOnShow(cx);
     if (fp && fp === this.hide?.pane && !this.handoff) cx.spawn(async (cx) => { await cx.sleep(1); if (this.redirectFocus(cx)) { this.redirectsFromRender = (this.redirectsFromRender ?? 0) + 1; this.debug.mark(); cx.notify(); } });
     let el;
     try {
