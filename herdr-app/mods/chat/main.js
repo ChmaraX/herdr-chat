@@ -36,7 +36,7 @@ import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
-import { lineOf, planProgress, row, samePlan } from "./cards.js";
+import { isReportCard, lineOf, planProgress, row, samePlan } from "./cards.js";
 import { buildRows, cardLive, defaultOpen, groupCards } from "./rows.js";
 import { space } from "./space.js";
 import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
@@ -49,7 +49,7 @@ import { Updater, quiet } from "./update.js";
 import { CodeView, owners } from "./codeview.js";
 import { Viewer, readSvgSize } from "./viewer.js";
 import { TermBar } from "./termbar.js";
-import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
+import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText } from "./util.js";
 
 const COL_MAX = 800;
 const FAST_MS = 10_000; // how long a new chat or host is polled fast (100 ms) for its place and its host's hiding
@@ -2092,7 +2092,7 @@ export default class HerdrChat extends View {
       windowActive: Boolean(appWindow()?.active), tabStatus: spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me?.tab)?.status ?? null, fallback: this.fallback, redirects: this.redirects ?? 0, redirectsFromRender: this.redirectsFromRender ?? 0, seenSent: this.seenSent ?? null,
       hostTab: host?.labels?.["herdr.tab"] ?? null, tabPanes: panes().filter((p) => p.tab === me?.tab).map((p) => ({ pane: p.pane, terminal: p.terminal, mod: p.mod ?? null })),
       shortcuts: this.keysReady ? shortcuts() : null, keyErrors: keyErrors, lastShortcut: this.lastShortcut ?? null, lastNewChat: this.lastNewChat ?? null,
-      reports: this.store.items.filter((it) => it.kind === "user" && isReport(it)).map((it) => it.id),
+      reports: this.store.items.filter((it) => it.kind === "user" && isReportCard(it)).map((it) => it.id),
       place: this.place, zoomed: me?.zoomed ?? null, zoomedPane: panes().find((p) => p.tab === me?.tab && p.zoomed)?.pane ?? null, paneTitle: me?.title ?? null, name: this.displayName(),
       tabName: spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me?.tab)?.name ?? null, host: host ? { address: host.address, status: host.status } : null,
       hostPane: this.hostPane()?.pane ?? null, focusedPane: focused()?.pane ?? null,
@@ -2369,12 +2369,6 @@ function pickerDump(pk) {
 function oneLine(text) {
   const t = (text ?? "").replace(/\s+/g, " ").trim();
   return t.length > 140 ? t.slice(0, 139).trimEnd() + "…" : t;
-}
-
-// A message another agent sent (cards.js draws it as a report card): an
-// `hc send` report (source external, or queued as a steer first) with its sender.
-function isReport(it) {
-  return Boolean(it.from ?? unwrapHc(it.text).from);
 }
 
 // An argv with its program replaced (settings `<agent>.tui`), keeping an

@@ -109,8 +109,7 @@ function user(it, c) {
   const from = it.from ?? env.from;
   const text = env.from ? env.text : it.text;
   if (from) return report(it, from, text, c); // an `hc send` report (external, or queued first)
-  // A long message an extension pushed in (a subagent's hand-back): the folded card, not a bubble thousands of px tall.
-  if (it.source === "extension" && isLongReport(text)) return report(it, "an extension", text, c);
+  if (isReportCard(it)) return report(it, "an extension", text, c);
   const tags = [];
   if (from) tags.push(h_flex().gap(4).items_center().child(icon("message", 11)).child(`from ${from}`));
   else if (it.source === "external") tags.push(div().child("from outside"));
@@ -119,7 +118,8 @@ function user(it, c) {
   if (it.images) tags.push(h_flex().gap(4).items_center().child(icon("image", 11)).child(plural(it.images, "image")));
   // The actions sit left of the bubble, on its last line: no extra height.
   const b = SPACE.bubble;
-  const body = (key) => div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, text || " "));
+  // One TextView per paragraph, like an answer: a single one thousands of px tall flickers while it scrolls.
+  const body = (key) => div().text_size(14).line_height(`${SPACE.lineH}px`).child(markdown(`md-${it.id}${key}`, text || " "));
   const skills = skillsOf(it);
   // What the agent got for each skill opened, under the pills.
   const skillBody = skills.flatMap((s, i) => (s.body && c.expanded.has(skillKey(it, i))
@@ -159,11 +159,22 @@ function skillPill(it, s, i, c) {
     .when(Boolean(s.body), (e) => e.child(icon(open ? "chevron-up" : "chevron-down", 10)));
 }
 
-// A message another agent sent with `hc send` (a subagent's report, `<hc from=…>`):
-// left-aligned like the agent's side, a card headed "↩ from t7 review", the body as
-// markdown, folded to its first lines when long (a click on the header or "Show all" opens it).
 const REPORT_LINES = 10;
 const isLongReport = (text) => (text ?? "").split("\n").length > REPORT_LINES + 2 || (text ?? "").length > 1200;
+
+// Whether a user message draws as a report card (below), not a bubble: one another agent
+// sent with `hc send`, or a long one an extension pushed in (a subagent's hand-back) that
+// has no images or skills (the card draws neither: those stay bubbles). main.js's dump uses it.
+export function isReportCard(it) {
+  const env = unwrapHc(it.text);
+  if (it.from ?? env.from) return true;
+  return it.source === "extension" && !it.images && !it.imagePaths?.length && !skillsOf(it).length && isLongReport(it.text);
+}
+
+// A report card: a message another agent sent with `hc send` (a subagent's report,
+// `<hc from=…>`), or a long one from an extension. Left-aligned like the agent's side,
+// a card headed "↩ from t7 review" ("from an extension"), the body as markdown, folded
+// to its first lines when long (a click on the header or "Show all" opens it).
 function report(it, from, text, c) {
   const t = c.t;
   const lines = (text ?? "").split("\n");
