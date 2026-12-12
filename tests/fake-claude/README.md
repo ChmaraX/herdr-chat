@@ -32,7 +32,7 @@ it through `tests/fake-claude/host.ts` (`startClaude`).
 
 ```json
 { "turns": [{ "match": "regex", "once": false, "steps": [ … ] }], "default": [ … ],
-  "initialize": { "delayMs": 0, "hang": false, "fail": "message" }, "turnStartMs": 600, "ignoreInterrupt": false, "models": [ … ], "commands": [ … ] }
+  "initialize": { "delayMs": 0, "hang": false, "fail": "message", "refuseBypass": false }, "turnStartMs": 600, "ignoreInterrupt": false, "models": [ … ], "commands": [ … ] }
 ```
 
 `"turnStartMs"` (default 600, divided by the speed; a turn's own `"startMs"` overrides it): how long the model takes to start. As in
