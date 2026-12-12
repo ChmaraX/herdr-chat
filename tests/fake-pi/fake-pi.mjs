@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 // fake-pi: a scriptable stand-in for `pi --mode rpc`. No dependencies.
 // LF-framed JSONL on stdin/stdout, like Pi. See README.md for the scenario format.
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, renameSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { randomUUID, randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { EventEmitter } from "node:events";
-import { pathToFileURL } from "node:url";
 
 const VERSION = "1.5.0";
 const argv = process.argv.slice(2);
@@ -29,11 +27,8 @@ const scenario = scenarioPath ? JSON.parse(readFileSync(scenarioPath, "utf8")) :
 for (const c of scenario.commands ?? []) if (c.sourceInfo?.path?.startsWith(".")) c.sourceInfo.path = resolve(dirname(scenarioPath), c.sourceInfo.path);
 
 // ---------- output ----------
-// onOut: the extensions' view of the run (message_end, turn_end, agent_end), set by runScenario.
-let onOut = null;
 function out(rec) {
   process.stdout.write(JSON.stringify(rec) + "\n");
-  onOut?.(rec);
 }
 function respond(id, command, data, error) {
   const rec = { ...(id === undefined ? {} : { id }), type: "response", command };
@@ -237,82 +232,6 @@ function runScenario() {
 
   const sessionArg = flag("--session");
   openSession(sessionArg, sessionArg || scenario.historyAlways ? scenario.history : undefined);
-
-  // ---------- extensions (a small part of Pi's ExtensionAPI) ----------
-  // Like Pi: the `-e` files, then the agent dir's extensions/*.ts|js ($PI_CODING_AGENT_DIR only, never ~/.pi;
-  // not with --no-extensions). herdr-chat-lock is skipped: fake-pi does its hand-off report itself.
-  // One event bus for all of them (pi.events); pi.on handlers get (event, ctx), ctx.ui's fire-and-forget
-  // methods write extension_ui_request records as Pi's RPC mode does. Each session (start, new, switch)
-  // gets fresh instances, after session_shutdown to the old ones, as Pi replaces its extension runtime.
-  const extFiles = [];
-  for (let i = 0; i < argv.length - 1; i++) if (argv[i] === "-e" || argv[i] === "--extension") extFiles.push(resolve(argv[i + 1]));
-  const agentDir = process.env.PI_CODING_AGENT_DIR;
-  if (agentDir && !argv.includes("--no-extensions") && existsSync(join(agentDir, "extensions"))) {
-    for (const f of readdirSync(join(agentDir, "extensions")).sort()) {
-      if (/\.(ts|js|mjs)$/.test(f) && f !== "herdr-chat-lock.ts") extFiles.push(join(agentDir, "extensions", f));
-    }
-  }
-  const bus = new EventEmitter();
-  const events = {
-    emit: (channel, data) => bus.emit(channel, data),
-    on: (channel, handler) => {
-      const safe = async (data) => { try { await handler(data); } catch (e) { process.stderr.write(`fake-pi: event handler error (${channel}): ${e?.message ?? e}\n`); } };
-      bus.on(channel, safe);
-      return () => bus.off(channel, safe);
-    },
-  };
-  const extUi = (method, fields) => out({ type: "extension_ui_request", id: `ext-${++S.uiSeq}`, method, ...fields });
-  const extCtx = {
-    mode: "rpc", hasUI: true, cwd,
-    sessionManager: { getSessionFile: () => S.sessionFile ?? undefined },
-    ui: {
-      setStatus: (statusKey, statusText) => extUi("setStatus", { statusKey, statusText }),
-      notify: (message, notifyType) => extUi("notify", { message, notifyType }),
-      setWidget: (widgetKey, widgetLines, o) => extUi("setWidget", { widgetKey, widgetLines, widgetPlacement: o?.placement }),
-      setTitle: (title) => extUi("setTitle", { title }),
-    },
-  };
-  const factories = [];
-  let extHandlers = [];
-  async function loadExtensions() {
-    for (const f of extFiles) {
-      try {
-        const mod = await import(pathToFileURL(f).href);
-        if (typeof mod.default === "function") factories.push({ path: f, factory: mod.default });
-      } catch (e) {
-        out({ type: "extension_error", extensionPath: f, event: "load", error: String(e?.message ?? e) });
-      }
-    }
-  }
-  function instantiateExtensions() {
-    extHandlers = [];
-    for (const { path, factory } of factories) {
-      const noop = () => {};
-      const api = {
-        events,
-        on: (event, handler) => extHandlers.push({ path, event, handler }),
-        registerCommand: noop, registerTool: noop, registerShortcut: noop, registerFlag: noop, registerProvider: noop, registerMessageRenderer: noop,
-      };
-      try { factory(api); } catch (e) { out({ type: "extension_error", extensionPath: path, event: "load", error: String(e?.message ?? e) }); }
-    }
-  }
-  async function extEmit(event, data = {}) {
-    for (const h of extHandlers.filter((x) => x.event === event)) {
-      try { await h.handler({ type: event, ...data }, extCtx); } catch (e) { out({ type: "extension_error", extensionPath: h.path, event, error: String(e?.message ?? e) }); }
-    }
-  }
-  const RUN_EVENTS = new Set(["message_end", "turn_end", "agent_end"]);
-  onOut = (rec) => {
-    if (extHandlers.length && RUN_EVENTS.has(rec.type)) {
-      const { type, ...data } = rec;
-      void extEmit(type, data);
-    }
-  };
-  async function replaceSession(reason) {
-    await extEmit("session_shutdown", { reason });
-    instantiateExtensions();
-    await extEmit("session_start", { reason });
-  }
 
   // ---------- run context / interruptible waits ----------
   function makeCtx(kind) {
@@ -766,14 +685,14 @@ function runScenario() {
       S.sessionName = null;
       openSession(undefined);
       S.lastUsage = null;
-      void replaceSession("new").then(() => respond(rec.id, "new_session", { cancelled: false }));
+      respond(rec.id, "new_session", { cancelled: false });
     },
     switch_session(rec) {
       const p = rec.sessionPath;
       if (!p || (!existsSync(p) && !scenario.sessions?.[p])) return respond(rec.id, "switch_session", undefined, `Session not found: ${p}`);
       S.sessionName = scenario.sessions?.[p]?.name ?? null;
       openSession(p, scenario.sessions?.[p]?.history);
-      void replaceSession("resume").then(() => respond(rec.id, "switch_session", { cancelled: false }));
+      respond(rec.id, "switch_session", { cancelled: false });
     },
     // Pi's fork: the person's messages (entry ids from the session file), and a
     // new session file holding what came before one of them (Pi switches to it).
@@ -795,7 +714,7 @@ function runScenario() {
       }
       for (const e of entries.slice(0, i)) persist(e.message);
       S.lastUsage = null;
-      void replaceSession("fork").then(() => respond(rec.id, "fork", { text: textOfContent(entries[i].message.content), cancelled: false }));
+      respond(rec.id, "fork", { text: textOfContent(entries[i].message.content), cancelled: false });
     },
     set_session_name(rec) {
       S.sessionName = rec.name || null;
@@ -822,12 +741,6 @@ function runScenario() {
   // Startup: Pi runs session_start handlers before it reads stdin.
   (async () => {
     const ctx = makeCtx("startup");
-    // The extensions' session_start first: Pi awaits it before it reads stdin.
-    if (extFiles.length) {
-      await loadExtensions();
-      instantiateExtensions();
-      await extEmit("session_start", { reason: "startup" });
-    }
     if (scenario.startupBlocksStdin) {
       await runSteps(scenario.startup, ctx);
       startReading();

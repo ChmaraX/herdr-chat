@@ -21,8 +21,8 @@ const usageColor = (pct, t, base) => (pct > 90 ? t.ansi1 : pct > 75 ? t.blocked 
 const FOOTER_RESERVE = 40;
 
 // The usage limits that fit in `room` px: two ("5h 12% · week 57%"), the first and the most used
-// one (the first two when the most used is among them, so a third window or a second source's at
-// 95 % is never hidden behind two calm ones), else the most used alone, else none.
+// one (the first two when the most used is among them, so a third window at 95 % is never hidden
+// behind two calm ones), else the most used alone, else none.
 // {shown, text, w} or null.
 function fitLimits(limits, room) {
   if (!limits.length) return null;
@@ -36,18 +36,12 @@ function fitLimits(limits, room) {
   return null;
 }
 
-// The limits chip's tooltip: where the numbers come from (the agent, or the Pi extension that
-// reported them, via the agent), then each window with how used it is and when it starts over.
+// The limits chip's tooltip: where the numbers come from (the agent that reported them), then
+// each window with how used it is and when it starts over.
 //   "Usage limits from Claude Code · 5h: 12% used, resets 14:32 · week: 57% used, resets Fri 10:00"
-//   "Usage limits from claude-code, via Pi · …"
 function limitsTip(limits, agent, now) {
-  const groups = new Map();
-  for (const l of limits) {
-    const from = l.source ? `${l.source}, via ${agent}` : agent;
-    if (!groups.has(from)) groups.set(from, []);
-    groups.get(from).push(`${l.label}: ${Math.round(l.usedPercent)}% used${l.resetsAt ? `, resets ${resetTime(l.resetsAt, now)}` : ""}`);
-  }
-  return [...groups].map(([from, rows]) => [`Usage limits from ${from}`, ...rows].join(" · ")).join(" · ");
+  const rows = limits.map((l) => `${l.label}: ${Math.round(l.usedPercent)}% used${l.resetsAt ? `, resets ${resetTime(l.resetsAt, now)}` : ""}`);
+  return [`Usage limits from ${agent}`, ...rows].join(" · ");
 }
 
 function ring(pct, t) {

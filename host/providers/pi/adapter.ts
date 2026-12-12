@@ -17,7 +17,6 @@ import type {
 import { PI_TOOLS } from "./tools.ts";
 import { expandSkills, piSkillBlock, PiSkillFiles, userText } from "./skill.ts";
 import { typedText } from "../../skill.ts";
-import { LIMITS_STATUS_KEY, PiLimits, limitsBridge, parseLimitsReport } from "./limits.ts";
 
 /** A message as the person typed it: Pi's expanded skill blocks back to `/skill:a /skill:b rest`. */
 const typed = (text: string) => {
@@ -175,8 +174,6 @@ export class PiAdapter implements ProviderAdapter {
    * first looks up skill files can't be overtaken (Pi matches echoes by order).
    */
   private sendOrder: Promise<unknown> = Promise.resolve();
-  /** The usage limits provider extensions report, by source (limits.ts). */
-  private limits = new PiLimits();
 
   constructor(opts: AdapterOptions) {
     this.opts = opts;
@@ -201,11 +198,7 @@ export class PiAdapter implements ProviderAdapter {
     this.host = host;
     this.unechoed = [];
     this.queueOurs = false;
-    this.limits.clear();
-    // The usage-limits bridge (limits.ts): provider extensions' `usage:limits` reach the host through it.
-    const bridge = limitsBridge();
-    if (!bridge) host.log("the usage-limits bridge extension is missing: Pi's usage limits won't show");
-    const args = ["--mode", "rpc", ...(bridge ? ["-e", bridge] : []), ...this.opts.args, ...(session ? ["--session", session] : [])];
+    const args = ["--mode", "rpc", ...this.opts.args, ...(session ? ["--session", session] : [])];
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
     const env = { ...process.env, HERDR_CHAT_HOST: "1" };
     const pi = new PiProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
@@ -443,10 +436,6 @@ export class PiAdapter implements ProviderAdapter {
         return;
       }
       case "setStatus":
-        if (ev.statusKey === LIMITS_STATUS_KEY) {
-          this.onLimits(ev.statusText);
-          return;
-        }
         this.emit({ type: "status", key: String(ev.statusKey ?? ""), text: typeof ev.statusText === "string" && ev.statusText.length ? ev.statusText : null });
         return;
       case "setWidget":
@@ -494,19 +483,6 @@ export class PiAdapter implements ProviderAdapter {
         this.probe(Math.max(delay, 2000));
       }
     }, delay);
-  }
-
-  /** A `usage:limits` report from the bridge extension (limits.ts): checked, merged by source, then the chat's `limits`. */
-  private onLimits(text: unknown): void {
-    const report = typeof text === "string" ? parseLimitsReport(text) : null;
-    if (!report) {
-      this.host?.log(`pi usage:limits: not a report, ignored: ${String(text).slice(0, 200)}`);
-      return;
-    }
-    if (report.dropped) this.host?.log(`pi usage:limits from ${report.source}: ${report.dropped} malformed entr${report.dropped === 1 ? "y" : "ies"} dropped`);
-    // Only an empty list clears a source: one whose entries were all malformed leaves its last report.
-    if (!report.limits.length && report.dropped) return;
-    this.emit({ type: "limits", limits: this.limits.update(report) });
   }
 
   /** A record over the 8 MiB cap: recover what it was from its head, so the timeline stays consistent. */

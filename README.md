@@ -35,10 +35,9 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   switches made anywhere, the agent's own included.
 - **Usage limits** - your Claude Code or Codex subscription's windows under
   the composer (`5h 12% · week 57%`), with where they come from and when
-  each starts over in the tooltip. In Pi, a provider extension that knows them
-  shows them too (pi-claude-code does). Antigravity and omp report none. They
-  come with the agent's responses, so a new chat shows them after its first
-  answer.
+  each starts over in the tooltip. Pi, Antigravity, omp and Devin report
+  none, so they show none. They come with the agent's responses, so a new
+  chat shows them after its first answer.
 - **Slash commands and skills** - your commands, prompt templates and
   skills, plus the built-ins (`/model`, `/compact`, `/resume`, `/fork`,
   `/tui`…). A skill becomes a pill in your message.

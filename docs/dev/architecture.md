@@ -38,9 +38,6 @@ Herdr tab
 - Writes the chat registry and a lock on the session file (`registry.ts`).
   The Pi extension `extension/herdr-chat-lock.ts` reads that lock, so a Pi
   TUI never writes a session a chat has open.
-- Starts its Pi with the extension `extension/herdr-chat-limits.ts` (`-e`):
-  it bridges the usage limits a provider extension announces on Pi's event
-  bus to the host (protocol.md v3.11, "The Pi bridge").
 
 ## The mods (`herdr-app/mods/`)
 
