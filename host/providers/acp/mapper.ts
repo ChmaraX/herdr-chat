@@ -1,4 +1,4 @@
-// Pure translation of Antigravity ACP `session/update` notifications into
+// Pure translation of ACP `session/update` notifications (Antigravity, omp) into
 // herdr-chat NormalizedEvents, used for both live runs and `session/load` replay.
 import type {
   AssistantBlock,
@@ -101,7 +101,7 @@ function mapPlanStatus(status: unknown): PlanStep["status"] {
   return "pending";
 }
 
-export class AgyMapper {
+export class AcpMapper {
   private inAssistant = false;
   private nextIndex = 0;
   private openBlock: { index: number; kind: "text" | "thinking" } | null = null;

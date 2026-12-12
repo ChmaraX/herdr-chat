@@ -769,6 +769,9 @@ export class Chat {
         this.set({ agentVersion: ev.version });
         this.opts.onVersion?.(ev.version);
         return;
+      case "commands_changed":
+        this.refreshCommands();
+        return;
       case "exited":
         this.onExit(ev);
         return;
