@@ -3,7 +3,9 @@
 // footer chip shows them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { idle } from "./harness.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { idle, startHost } from "./harness.ts";
 import { startClaude } from "../fake-claude/host.ts";
 import { codexHost } from "../fake-codex/host.ts";
 
@@ -123,6 +125,102 @@ test("codex: account/rateLimits/updated becomes state.limits, its windows named 
     await c.waitFor(answered("still ok"), 10_000);
     assert.deepEqual(c.state.limits, limits, "a per-model bucket doesn't replace the account's numbers");
     h.artifact("codex-limits");
+  } finally {
+    await h.stop();
+  }
+});
+
+// A provider extension that knows its account's windows (as pi-claude-code does) and announces them on Pi's
+// event bus, knowing nothing of herdr-chat. Installed where a person installs one ($PI_CODING_AGENT_DIR/extensions);
+// fake-pi loads it like Pi, next to the host's bridge extension (-e). The answer's `report:<name>` picks what it
+// reports, at message_end, where pi-claude-code reports them.
+const REPORTS = {
+  first: { source: "claude-code", limits: [
+    { id: "five_hour", label: "5h", usedPercent: 12.3, resetsAt: RESET_5H * 1000 },
+    { id: "seven_day", label: "week", usedPercent: 57, resetsAt: RESET_WEEK * 1000 },
+  ] },
+  // Another provider extension: its windows join the first's.
+  other: { source: "other-plan", limits: [{ id: "daily", label: "day", usedPercent: 40, resetsAt: null }] },
+  // Malformed entries are dropped, never mended; past 100 stays (usage past the cap).
+  messy: { source: "claude-code", limits: [
+    { id: "seven_day", label: "week", usedPercent: 101.5, resetsAt: RESET_WEEK * 1000 },
+    { id: "five_hour", label: "5h", usedPercent: "12" },
+    { id: "", label: "x", usedPercent: 1, resetsAt: null },
+    { id: "neg", label: "neg", usedPercent: -3, resetsAt: null },
+    { id: "when", label: "when", usedPercent: 5, resetsAt: "tomorrow" },
+    null,
+  ] },
+  // Every entry malformed: the source's last report stands.
+  junk: { source: "claude-code", limits: [{ label: "5h" }] },
+  // Not a report at all.
+  nosource: { limits: [{ id: "a", label: "a", usedPercent: 1, resetsAt: null }] },
+  // An empty list clears that source only.
+  clear: { source: "claude-code", limits: [] },
+};
+const PROVIDER_EXT = `
+const REPORTS = ${JSON.stringify(REPORTS)};
+export default function (pi) {
+  pi.on("message_end", (event) => {
+    const m = event.message;
+    if (m?.role !== "assistant") return;
+    const name = /report:(\\w+)/.exec((m.content ?? []).map((b) => b.text ?? "").join(""))?.[1];
+    if (name) pi.events.emit("usage:limits", REPORTS[name]);
+  });
+}
+`;
+
+test("pi: a provider extension's usage:limits on Pi's event bus become state.limits through the bridge, checked, merged by source, never a status", async () => {
+  const agentDir = join(process.env.TMPDIR ?? "/tmp", `pich-limits-${process.pid}-${Date.now()}`);
+  mkdirSync(join(agentDir, "extensions"), { recursive: true });
+  writeFileSync(join(agentDir, "extensions", "fake-limits-provider.js"), PROVIDER_EXT);
+  const h = await startHost({
+    name: "pi-limits", speed: 4, env: { PI_CODING_AGENT_DIR: agentDir },
+    scenario: { prompts: Object.keys(REPORTS).map((k) => ({ match: `^report:${k}$`, once: false, steps: [{ assistant: { text: `report:${k}` } }] })) },
+  });
+  const c = h.client;
+  const say = async (name: string) => {
+    const n = c.items.filter((i: any) => i.kind === "assistant").length;
+    await c.req("send", { text: `report:${name}` });
+    await c.waitFor((x) => idle(x) && x.items.filter((i: any) => i.kind === "assistant" && !i.streaming).length > n, 10_000, name);
+  };
+  try {
+    await c.waitFor(idle, 10_000);
+    assert.equal(c.state.limits, null, "nothing reported before the first answer");
+    // What the chat gets: each window with the source that reported it (the tooltip names it).
+    const from = (source: string, limits: object[]) => limits.map((l) => ({ ...l, source }));
+    const first = from("claude-code", REPORTS.first.limits);
+    const other = from("other-plan", REPORTS.other.limits);
+    const messy = [...from("claude-code", [REPORTS.messy.limits[0]!]), ...other];
+
+    await say("first");
+    await c.waitFor((x) => x.state.limits != null, 3000, "the first report");
+    assert.deepEqual(c.state.limits, first);
+
+    await say("other");
+    await c.waitFor((x) => x.state.limits?.length === 3, 3000, "the second source");
+    assert.deepEqual(c.state.limits, [...first, ...other], "each source's windows, in the order the sources first reported");
+
+    await say("messy");
+    await c.waitFor((x) => x.state.limits?.[0]?.usedPercent === 101.5, 3000, "the messy report");
+    assert.deepEqual(c.state.limits, messy, "the malformed entries dropped, 101.5 kept");
+
+    await say("junk");
+    await say("nosource");
+    assert.deepEqual(c.state.limits, messy, "a report with nothing valid in it leaves the last");
+
+    const before = c.state.sessionFile;
+    await c.req("new_session");
+    await c.waitFor((x) => idle(x) && x.state.sessionFile !== before, 10_000, "a new session");
+    assert.deepEqual(c.state.limits, messy, "a new session keeps them: they're the account's");
+
+    await say("clear");
+    await c.waitFor((x) => x.state.limits?.length === 1, 3000, "claude-code's cleared");
+    assert.deepEqual(c.state.limits, other, "an empty list clears that source only");
+
+    assert.ok(!c.state.statuses.some((s: any) => s.key.startsWith("herdr-chat")), `the bridge's key is never a status: ${JSON.stringify(c.state.statuses)}`);
+    const argv: string[] = h.piCommands()[0].argv;
+    assert.match(argv[argv.indexOf("-e") + 1] ?? "", /herdr-chat-limits\.ts$/, `Pi starts with the bridge: ${argv.join(" ")}`);
+    h.artifact("pi-limits");
   } finally {
     await h.stop();
   }

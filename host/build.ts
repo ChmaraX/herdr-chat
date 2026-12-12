@@ -12,6 +12,8 @@ import { fileURLToPath } from "node:url";
 export type Build = { version: string; build: string };
 
 const HOST_DIR = dirname(fileURLToPath(import.meta.url));
+/** The tree the host runs from (a clone, or an unpacked release): host/, extension/, bin/… */
+export const ROOT_DIR = dirname(HOST_DIR);
 
 function files(dir: string): string[] {
   const out: string[] = [];

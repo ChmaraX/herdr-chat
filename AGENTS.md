@@ -11,7 +11,7 @@ It has one side, the Herdr app: the chat is a set of app mods.
 - `host/`: the host, one process per chat (TypeScript, Node). It drives the agent and keeps the timeline.
   `host/providers/<agent>/` is one adapter per agent, behind the seam in `host/providers/types.ts`.
 - `herdr-app/mods/`: the Herdr mods (JS, GPUI): `chat` (the chat view), `chat-agents`, `chat-menu`, `new-chat`.
-- `bin/`, `install/`, `install.sh`, `extension/`: entry points, the installer, the Pi extension.
+- `bin/`, `install/`, `install.sh`, `extension/`: entry points, the installer, the Pi extensions (the lock, installed; the usage-limits bridge, passed with `-e`).
 - `tests/host/`: `npm test`, the real host against fake agents (`tests/fake-*`) and recorded sessions.
 - `tests/box/`: the test box (Docker, Linux, offline): the real Herdr app with this checkout's mods.
   `tests/e2e/`: the same flows on a Mac.

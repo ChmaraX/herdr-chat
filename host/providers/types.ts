@@ -262,8 +262,11 @@ export type UsageInfo = { contextTokens: number | null; contextWindow: number | 
  * the agent last reported it. `label` is what the chat shows ("5h", "week").
  * `usedPercent` can pass 100 (usage that legitimately ran past the cap).
  * `resetsAt`: when the window starts over (ms since the epoch), null when unknown.
+ * `id` is the agent's name for the window (tests, logs): the chat never reads it.
+ * `source`: who reported it when that isn't the agent itself (Pi: the provider
+ * extension's `source`, e.g. "claude-code"); the chat's tooltip names it.
  */
-export type UsageLimit = { id: string; label: string; usedPercent: number; resetsAt: number | null };
+export type UsageLimit = { id: string; label: string; usedPercent: number; resetsAt: number | null; source?: string };
 
 /** Errors from commands. `agentExited`: the agent went away before answering (the exit is reported separately). */
 export class AgentError extends Error {
