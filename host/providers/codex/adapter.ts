@@ -545,7 +545,8 @@ export class CodexAdapter implements ProviderAdapter {
       }
       case "account/rateLimits/updated": {
         const limits = codexLimits(p.rateLimits ?? {});
-        if (limits?.length) this.emit({ type: "limits", limits });
+        // null: another bucket, leaves them; [] (the account's, no windows) clears them, as protocol.md v3.11 says.
+        if (limits) this.emit({ type: "limits", limits });
         return;
       }
     }

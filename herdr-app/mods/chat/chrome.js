@@ -11,7 +11,10 @@ import { withKey } from "./shortcuts.js";
 import { planProgress, planSteps } from "./cards.js";
 
 const STATUS_MAX = 28;
-const STATUS_W = (text) => Math.min(STATUS_MAX, [...text].length) * 6.3 + 18;
+// A text chip's width estimate (px), its text cut at `max` characters.
+const chipW = (text, max = Infinity) => Math.min(max, [...text].length) * 6.3 + 18;
+// How used a window is (the context, a usage limit): red past 90 %, amber past 75 %, else `base`.
+const usageColor = (pct, t, base) => (pct > 90 ? t.ansi1 : pct > 75 ? t.blocked : base);
 
 // The usage limits that fit in `room` px: the first two ("5h 12% · week 57%"), else the most
 // used alone, else none. {shown, text, w} or null.
@@ -20,7 +23,7 @@ function fitLimits(limits, room) {
   const most = limits.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
   for (const shown of [limits.slice(0, 2), [most]]) {
     const text = shown.map((l) => `${l.label} ${Math.round(l.usedPercent)}%`).join(" · ");
-    const w = [...text].length * 6.3 + 18;
+    const w = chipW(text);
     if (w <= room) return { shown, text, w };
   }
   return null;
@@ -28,8 +31,7 @@ function fitLimits(limits, room) {
 
 function ring(pct, t) {
   const p = Math.max(0, Math.min(100, Math.round((pct ?? 0) / 5) * 5));
-  const color = pct > 90 ? t.ansi1 : pct > 75 ? t.blocked : t.muted;
-  return svg(`mods/${MOD}/icons/ring/${p}.svg`).size(14).flex_none().text_color(color);
+  return svg(`mods/${MOD}/icons/ring/${p}.svg`).size(14).flex_none().text_color(usageColor(pct, t, t.muted));
 }
 
 function chipEl(id, t, { tip, onClick, active } = {}) {
@@ -92,7 +94,7 @@ export function footerControls(v, t, { width }) {
     drawn.push("permission");
   }
   const u = s.usage;
-  const showCost = v.showCost();
+  const showCost = v.costShown();
   const cost = !showCost || tier !== "full" ? null : u?.cost ?? null;
   if (u && (u.percent != null || cost != null)) {
     const win = u.contextWindow ?? s.model?.contextWindow ?? null;
@@ -117,7 +119,7 @@ export function footerControls(v, t, { width }) {
     const top = Math.max(...fit.shown.map((l) => l.usedPercent));
     const tip = limits.map((l) => `${l.label}: ${Math.round(l.usedPercent)}% used${l.resetsAt ? `, resets ${resetTime(l.resetsAt, now)}` : ""}`).join(" · ");
     left.push(chipEl("chip-limits", t, { tip: `Usage limits · ${tip}` }).text_size(11.5)
-      .text_color(top > 90 ? t.ansi1 : top > 75 ? t.blocked : t.dim).child(fit.text));
+      .text_color(usageColor(top, t, t.dim)).child(fit.text));
     drawn.push("limits");
   }
   v.footerChips = drawn;
@@ -127,7 +129,7 @@ export function footerControls(v, t, { width }) {
   const list = caps?.extensionUi === false ? [] : v.visibleStatuses();
   const shown = [];
   for (const x of list) {
-    const w = STATUS_W(x.text);
+    const w = chipW(x.text, STATUS_MAX);
     if (w > room && shown.length < list.length) break;
     room -= w + 4;
     shown.push(x);

@@ -112,7 +112,7 @@ export default class HerdrChat extends View {
     this.widthPt = 0; // the chat's width as reported (window pt); `width` is in layout px
     this.homeDir = home();
     this.prefs = loadPrefs();
-    this.costHidden = false; // settings.json `"cost": false`, read once (a new chat picks up a change)
+    this.showCost = true; // settings.json's `"cost"` (readConfig showCost), read once (a new chat picks up a change)
     this.place = null; // {pane, tab, space}: this chat's own pane, from the layout document (place.js)
     this.placeFrom = null; // "doc" | "guess" (no document to read)
     this.hide = null; // the host's pane in the layout document: {terminal, pane, hidden, …} (keepHostHidden)
@@ -133,7 +133,7 @@ export default class HerdrChat extends View {
     });
     cx.spawn(async (cx) => {
       if ((await readConfig()).showCost) return;
-      this.costHidden = true;
+      this.showCost = false;
       this.debug.mark();
       cx.notify();
     });
@@ -1298,8 +1298,8 @@ export default class HerdrChat extends View {
   }
 
   // Whether the cost shows (the footer's and each run's): the agent reports one and settings.json doesn't hide it.
-  showCost() {
-    return this.caps()?.cost !== false && !this.costHidden;
+  costShown() {
+    return this.caps()?.cost !== false && this.showCost;
   }
 
   thinkingLevels() {
@@ -2229,7 +2229,7 @@ export default class HerdrChat extends View {
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
-      modelName: (m) => this.modelName(m), showCost: this.showCost(),
+      modelName: (m) => this.modelName(m), showCost: this.costShown(),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
     };
   }

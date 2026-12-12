@@ -122,6 +122,7 @@ test("codex: account/rateLimits/updated becomes state.limits, its windows named 
     await c.req("send", { text: "the other bucket" });
     await c.waitFor(answered("still ok"), 10_000);
     assert.deepEqual(c.state.limits, limits, "a per-model bucket doesn't replace the account's numbers");
+    h.artifact("codex-limits");
   } finally {
     await h.stop();
   }

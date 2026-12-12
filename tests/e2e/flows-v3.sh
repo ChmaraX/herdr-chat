@@ -664,6 +664,14 @@ PY
 
   step "codex: a finished plan, then the next message"
   plan_done strip-codex-done
+
+  step "codex: the account's usage limits show under the composer after an answer"
+  send_text "usage limits please"
+  expect '[ "$(phase)" = idle ] && [ "$(d "d[\"items\"][-1].get(\"len\")")" = 16 ]' "the answer (\"Limits reported.\")" 15
+  if needs_frames "the footer's limits (drawn)"; then
+    expect '[ "$(d "\"limits\" in d[\"footerChips\"]")" = true ]' "the footer shows the limits ($(d 'd["footerChips"]'))" 5
+  fi
+  shot v3-8-codex-limits 0.4
 fi
 
 # --- LIVE=1 PROVIDER=claude|codex: the real agent, through the launcher --------------------
