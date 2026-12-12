@@ -240,7 +240,7 @@ That is `main.jsonl:50`, with all fields at `sdk.d.ts:5061-5121`. The answer:
 **Permission modes.**
 - The values are `default | acceptEdits | plan | auto | dontAsk | bypassPermissions` (`sdk.d.ts:2586`). *help* lists `manual` where the SDK has `default`, and `default` worked (`main.jsonl:13`).
 - Change it live with `control set_permission_mode {mode}` → `{mode}` plus `system/status {permissionMode}` (`main.jsonl:253-254`).
-- `bypassPermissions` needs `--allow-dangerously-skip-permissions` at launch (`sdk.d.ts` doc on `set_permission_mode`).
+- `bypassPermissions` needs `--allow-dangerously-skip-permissions` at launch (`sdk.d.ts` doc on `set_permission_mode`). The chat passes it, and offers Bypass, only when the user's `permissions.defaultMode` is bypass (or their `claude.args` carry the flag) and `permissions.disableBypassPermissionsMode` isn't `"disable"`.
 - `dontAsk` never prompts.
 - Some asks always come through, even under bypass: AskUserQuestion, and MCP tools marked `requiresUserInteraction` ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)).
 - The user's settings may default to `auto`: the TUI opened with "auto mode on". So **pass `--permission-mode` explicitly**.
