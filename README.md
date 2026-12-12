@@ -34,9 +34,11 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
 - **The branch** - under the composer, a click copies it. It follows
   switches made anywhere, the agent's own included.
 - **Usage limits** - your Claude Code or Codex subscription's windows under
-  the composer (`5h 12% · week 57%`), with when each starts over in the
-  tooltip. They come with the agent's responses, so a new chat shows them
-  after its first answer.
+  the composer (`5h 12% · week 57%`), with where they come from and when
+  each starts over in the tooltip. In Pi, a provider extension that knows them
+  shows them too (pi-claude-code does). Antigravity and omp report none. They
+  come with the agent's responses, so a new chat shows them after its first
+  answer.
 - **Slash commands and skills** - your commands, prompt templates and
   skills, plus the built-ins (`/model`, `/compact`, `/resume`, `/fork`,
   `/tui`…). A skill becomes a pill in your message.
@@ -141,7 +143,8 @@ it; every key is optional):
   "claude": { "env": { "CLAUDE_CONFIG_DIR": "/path/to/config" } },
   "codex":  { "tui": ["my-wrapper", "codex"] },
   "updates": { "check": false },
-  "cost": false
+  "cost": false,
+  "limits": false
 }
 ```
 
@@ -151,7 +154,7 @@ runs). A new chat picks up a change. `updates.check: false` stops the daily
 look for a new release (a release install only); `updates.feed` points it at
 another URL with GitHub's release JSON. `cost: false` hides the cost, both
 next to the context meter and under each answer (the context and tokens
-stay).
+stay). `limits: false` hides the usage limits under the composer.
 
 ## Limitations
 

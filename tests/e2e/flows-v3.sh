@@ -431,11 +431,26 @@ EOF
   expect '[ "$(phase)" = idle ] && [ "$(d "d[\"items\"][-1].get(\"len\")")" = 16 ]' "the answer (\"Limits reported.\")" 15
   if needs_frames "the footer's limits, no cost (drawn)"; then
     expect '[ "$(d "\"limits\" in d[\"footerChips\"] and \"cost\" not in d[\"footerChips\"]")" = true ]' "the footer shows the limits and no cost ($(d 'd["footerChips"]'))" 5
+    expect '[ "$(d "d[\"footerLimits\"][\"tip\"].startswith(\"Usage limits from Claude Code · 5h: 12% used, resets \")")" = true ]' "its tooltip says where they come from and when they reset ($(d 'd["footerLimits"]'))" 5
   fi
   shot v3-7-claude-limits-no-cost 0.4
+
+  step "claude: settings.json \"limits\": false hides the usage limits in a new chat"
   python3 - "$STATE/settings.json" <<'EOF'
 import json, sys
-p = sys.argv[1]; s = json.load(open(p)); s.pop("cost", None); json.dump(s, open(p, "w"), indent=1)
+p = sys.argv[1]; s = json.load(open(p)); s.pop("cost", None); s["limits"] = False; json.dump(s, open(p, "w"), indent=1)
+EOF
+  CHAT=$(open_chat_p claude claude e2e)
+  ready
+  send_text "usage limits please"
+  expect '[ "$(phase)" = idle ] && [ "$(d "d[\"items\"][-1].get(\"len\")")" = 16 ]' "the answer (\"Limits reported.\")" 15
+  expect '[ "$(d "d[\"limits\"] is not None")" = true ]' "the host has the limits" 5
+  if needs_frames "the footer without limits (drawn)"; then
+    expect '[ "$(d "\"limits\" not in d[\"footerChips\"] and \"cost\" in d[\"footerChips\"]")" = true ]' "no limits chip, the cost back ($(d 'd["footerChips"]'))" 5
+  fi
+  python3 - "$STATE/settings.json" <<'EOF'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p)); s.pop("limits", None); json.dump(s, open(p, "w"), indent=1)
 EOF
 fi
 

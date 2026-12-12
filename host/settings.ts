@@ -12,7 +12,8 @@
 //       "env": {"KEY": "value"},                this agent's environment
 //       "tui": ["wrapper", "agent"]             the program /tui runs (its arguments kept)
 //     },
-//     "cost": false                              the mod only: hide the cost (connection.js readConfig)
+//     "cost": false,                             the mod only: hide the cost (connection.js readConfig)
+//     "limits": false                            the mod only: hide the usage limits chip
 //   }
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

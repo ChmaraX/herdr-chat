@@ -113,6 +113,7 @@ export default class HerdrChat extends View {
     this.homeDir = home();
     this.prefs = loadPrefs();
     this.showCost = true; // settings.json's `"cost"` (readConfig showCost), read once (a new chat picks up a change)
+    this.showLimits = true; // settings.json's `"limits"` (readConfig showLimits), the same way
     this.place = null; // {pane, tab, space}: this chat's own pane, from the layout document (place.js)
     this.placeFrom = null; // "doc" | "guess" (no document to read)
     this.hide = null; // the host's pane in the layout document: {terminal, pane, hidden, …} (keepHostHidden)
@@ -132,8 +133,10 @@ export default class HerdrChat extends View {
       cx.notify();
     });
     cx.spawn(async (cx) => {
-      if ((await readConfig()).showCost) return;
-      this.showCost = false;
+      const { showCost, showLimits } = await readConfig();
+      if (showCost && showLimits) return;
+      this.showCost = showCost;
+      this.showLimits = showLimits;
       this.debug.mark();
       cx.notify();
     });
@@ -2075,7 +2078,7 @@ export default class HerdrChat extends View {
       provider: s.provider ?? this.conn.provider ?? this.provider ?? null, providerName: this.providerName(),
       capabilities: s.capabilities ?? null, permissionMode: s.permissionMode ?? null,
       phase: s.phase, error: s.error, model: s.model ? `${s.model.provider}/${s.model.id}` : null, thinking: s.thinking,
-      sessionFile: s.sessionFile, sessionName: s.sessionName, usage: s.usage, queue: s.queue,
+      sessionFile: s.sessionFile, sessionName: s.sessionName, usage: s.usage, limits: s.limits ?? null, queue: s.queue,
       plan: s.plan?.steps?.length ? { ...planProgress(s.plan), steps: s.plan.steps.map((x) => [x.text, x.status]), open: Boolean(this.planOpen) } : null,
       dialog: s.dialog ? { id: s.dialog.id, method: s.dialog.method, title: s.dialog.title, value: this.dialog.field ? this.dialog.value() : null, commandShown: this.dialog.commandShown ?? null,
         ...this.dialog.form?.debugState() } : null,
@@ -2117,7 +2120,7 @@ export default class HerdrChat extends View {
         ...(r.footer ? { footer: r.footer } : {}), ...(r.kind === "item" ? { item: r.item.kind } : {}) })),
       activity: this.activity(), lastCopy: this.lastCopy ?? null,
       codeViews: [...this.codeViews.keys()], codeBlocks: [...this.codeSel].map(([key, v]) => ({ key, linesW: Math.round(v.linesW), viewW: Math.round(v.viewW), sel: v.sel, focused: Boolean(v.focus?.is_focused?.()) })), lastOpen: this.lastOpen ?? null, editorTerm: this.editorTerm ?? null,
-      statusesShown: this.visibleStatuses().map((x) => x.key), statusesHidden: this.prefs.hiddenStatuses, footerChips: this.footerChips ?? null, branch: this.branchShown ?? null,
+      statusesShown: this.visibleStatuses().map((x) => x.key), statusesHidden: this.prefs.hiddenStatuses, footerChips: this.footerChips ?? null, footerLimits: this.footerLimits ?? null, branch: this.branchShown ?? null,
       update: { ...this.updater.dump(this.conn.welcome), healing: this.healing ?? null },
       widgetsOpen: this.prefs.widgetsOpen, themeSent: Boolean(this.themeSent), themeOk: this.themeOk ?? null,
       enlarged: this.enlarged ?? null, svgHover: this.svgHover ?? null, svgSizes: Object.fromEntries(this.svgSizes),

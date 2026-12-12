@@ -29,6 +29,20 @@ function fitLimits(limits, room) {
   return null;
 }
 
+// The limits chip's tooltip: where the numbers come from (the agent, or the Pi extension that
+// reported them, via the agent), then each window with how used it is and when it starts over.
+//   "Usage limits from Claude Code · 5h: 12% used, resets 14:32 · week: 57% used, resets Fri 10:00"
+//   "Usage limits from claude-code, via Pi · …"
+function limitsTip(limits, agent, now) {
+  const groups = new Map();
+  for (const l of limits) {
+    const from = l.source ? `${l.source}, via ${agent}` : agent;
+    if (!groups.has(from)) groups.set(from, []);
+    groups.get(from).push(`${l.label}: ${Math.round(l.usedPercent)}% used${l.resetsAt ? `, resets ${resetTime(l.resetsAt, now)}` : ""}`);
+  }
+  return [...groups].map(([from, rows]) => [`Usage limits from ${from}`, ...rows].join(" · ")).join(" · ");
+}
+
 function ring(pct, t) {
   const p = Math.max(0, Math.min(100, Math.round((pct ?? 0) / 5) * 5));
   return svg(`mods/${MOD}/icons/ring/${p}.svg`).size(14).flex_none().text_color(usageColor(pct, t, t.muted));
@@ -53,7 +67,9 @@ function surface(t) {
 //   xs (< 200 px, a ~240 px column): icons only (labels in the tooltips), every status in "+N";
 //   sm (< 300 px): the model's short name, the level, a mode icon, no chevrons, every status in "+N";
 //   md (< 520 px): shorter names, no cost; statuses as they fit;  full: everything.
-// The usage limits show from md up.
+// As the footer narrows, the usage limits go first (two windows, then the most used one, then
+// none: fitLimits), then the cost (md), and the context meter last (a bare ring from sm). Extension
+// statuses take what's left after all of them, the rest in "+N".
 export function footerTier(width) {
   return width < 200 ? "xs" : width < 300 ? "sm" : width < 520 ? "md" : "full";
 }
@@ -108,19 +124,22 @@ export function footerControls(v, t, { width }) {
       .when(cost != null, (e) => e.child(div().text_size(11.5).text_color(t.dim).child(money(cost)))));
     drawn.push("context", ...(cost != null ? ["cost"] : []));
   }
+  // The chips before the limits, their width estimated (a chip added before them adds its own).
   const chipsW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (modes.length ? (tier === "md" ? 80 : 100) : 0) + (u ? (cost != null ? 90 : 50) : 0);
-  // The account's usage limits (Claude Code's and Codex's subscription windows), those not reset
-  // yet: as many as fit after the chips before them (fitLimits), every one with when it starts
-  // over in the tooltip. Coloured by the most used one shown, as the ring is.
+  // The account's usage limits (a subscription's windows, as the agent reports them: protocol.md
+  // v3.11), those not reset yet. The full tier only, as many as fit after the chips before them
+  // (fitLimits): they go before the cost and the context. Coloured by the most used one shown, as
+  // the ring is. settings.json `"limits": false` hides them.
   const now = Date.now();
-  const limits = small ? [] : (s.limits ?? []).filter((l) => !l.resetsAt || l.resetsAt > now);
+  const limits = tier !== "full" || !v.showLimits ? [] : (s.limits ?? []).filter((l) => !l.resetsAt || l.resetsAt > now);
   const fit = fitLimits(limits, width - chipsW - 12);
+  v.footerLimits = null; // (the dump: the chip's text and tooltip)
   if (fit) {
     const top = Math.max(...fit.shown.map((l) => l.usedPercent));
-    const tip = limits.map((l) => `${l.label}: ${Math.round(l.usedPercent)}% used${l.resetsAt ? `, resets ${resetTime(l.resetsAt, now)}` : ""}`).join(" · ");
-    left.push(chipEl("chip-limits", t, { tip: `Usage limits · ${tip}` }).text_size(11.5)
-      .text_color(usageColor(top, t, t.dim)).child(fit.text));
+    const tip = limitsTip(limits, v.providerName(), now);
+    left.push(chipEl("chip-limits", t, { tip }).text_size(11.5).text_color(usageColor(top, t, t.dim)).child(fit.text));
     drawn.push("limits");
+    v.footerLimits = { text: fit.text, tip };
   }
   v.footerChips = drawn;
   // Statuses: as many chips as fit, then "+N".

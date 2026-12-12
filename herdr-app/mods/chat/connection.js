@@ -34,8 +34,8 @@ export async function readConfig() {
       tui: list(a.tui),
     };
   };
-  // `"cost": false` hides the cost: the footer's and each run's (README "Configuration").
-  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, agent };
+  // `"cost": false` hides the cost (the footer's and each run's), `"limits": false` the usage limits chip (README "Configuration").
+  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, showLimits: mine.limits !== false, agent };
 }
 
 export async function readRegistry(chat) {
