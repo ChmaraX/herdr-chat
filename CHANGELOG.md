@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.8.0](https://github.com/ChmaraX/herdr-chat/compare/v0.7.0...v0.8.0) (2026-12-12)
+
+
+### Features
+
+* **agents:** highlight the focused chat, and support sheet-side ([#95](https://github.com/ChmaraX/herdr-chat/issues/95)) ([136d748](https://github.com/ChmaraX/herdr-chat/commit/136d7484ea796f1671c6b6eca5ee8c8be9b7e226))
+* **agy:** Continue as chat for Antigravity TUIs ([#83](https://github.com/ChmaraX/herdr-chat/issues/83)) ([98fefae](https://github.com/ChmaraX/herdr-chat/commit/98fefaef2f835c7a8e86c884d78037bf82027854))
+* **box:** box scene and typecheck, AGENTS.md and the pull-request skill ([#79](https://github.com/ChmaraX/herdr-chat/issues/79)) ([c9dda7d](https://github.com/ChmaraX/herdr-chat/commit/c9dda7dc2c87b37bef5791943a78b292904228db))
+* **omp:** omp (oh-my-pi) as an agent, over ACP ([#89](https://github.com/ChmaraX/herdr-chat/issues/89)) ([2a5a182](https://github.com/ChmaraX/herdr-chat/commit/2a5a182cee0ec94e0af6d7ebe30b39fc5cd13245))
+
+
+### Bug Fixes
+
+* **chat:** extend a code card's word or line selection on drag ([#86](https://github.com/ChmaraX/herdr-chat/issues/86)) ([9b090cc](https://github.com/ChmaraX/herdr-chat/commit/9b090cc9d157f7d3749d60d998d544b4916f3081))
+* **chat:** make links in question prompts clickable ([#104](https://github.com/ChmaraX/herdr-chat/issues/104)) ([862f6e1](https://github.com/ChmaraX/herdr-chat/commit/862f6e1ff70616f89986e31f198eaca368222be2))
+* **claude:** start in Bypass when the user's default mode is bypass ([#87](https://github.com/ChmaraX/herdr-chat/issues/87)) ([2c92887](https://github.com/ChmaraX/herdr-chat/commit/2c928871cd4b589dae37097a9f946582ebb61968))
+* **update:** the release lookup sends a User-Agent, so updates are offered ([#69](https://github.com/ChmaraX/herdr-chat/issues/69)) ([a08e293](https://github.com/ChmaraX/herdr-chat/commit/a08e2938b4b35766d1651604e904e0a45414e2e0))
+
+
+### Performance Improvements
+
+* **host:** stream assistant and thinking items as deltas ([#75](https://github.com/ChmaraX/herdr-chat/issues/75)) ([dd9ed3f](https://github.com/ChmaraX/herdr-chat/commit/dd9ed3f9cf52abb3e97a0057062e7b36837291e0))
+
 ## [0.7.0](https://github.com/ChmaraX/herdr-chat/compare/v0.6.0...v0.7.0) (2026-11-27)
 
 
