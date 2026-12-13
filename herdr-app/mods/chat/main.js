@@ -265,7 +265,7 @@ export default class HerdrChat extends View {
     if (s.title) return s.title;
     const first = this.store.items.find((it) => it.kind === "user" && (it.text?.trim() || skillsOf(it).length));
     if (first) {
-      const line = (first.text.trim() ? first.text : typedText(first)).replace(/<hc [^>]*>|<\/hc>/g, "").trim().split("\n")[0].replace(/\s+/g, " ");
+      const line = (first.text.trim() ? first.text : typedText(first)).trim().split("\n")[0].replace(/\s+/g, " ");
       return line.length > 48 ? line.slice(0, 47).trimEnd() + "…" : line;
     }
     return "New chat";

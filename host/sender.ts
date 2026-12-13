@@ -1,7 +1,7 @@
-// Who sent a user message (protocol.md "v3.11: the sender"). Decided once, here:
+// Who sent a user message (protocol.md "v3.12: the sender"). Decided once, here:
 // the view draws a message with `from` as another agent's report, else as the person's.
 
-/** The sender of a message the agent's own route brought in (a Pi extension, a Codex sub-thread, the agent itself). */
+/** The sender of a message the agent's own route brought in (a Pi extension, a Codex sub-thread). */
 export const EXTENSION_SENDER = "an extension";
 
 /** `<hc from="t7 review" reach="…">body</hc>` (hc send's envelope) → {text: body, from}. */
