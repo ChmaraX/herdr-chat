@@ -773,7 +773,7 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 ## v3.12: the sender of a user message
 
 - **The host decides it, once** (`host/sender.ts` `senderOf`, applied by the timeline as it adds a user item, live and from `history()`). A user item's `from` is set when the message is not the person's:
-  - an `hc send` sender: the one the host's terminal read from the paste's `<hc from="…">` envelope, else the envelope's when the text still carries one (an agent that got it another way, or its history);
+  - an `hc send` sender: the `<hc from="…">` envelope's, whichever way the message came (the host's terminal, an extension, the agent's history);
   - the sender the adapter names for a message the agent's own route brought in (`user_message.from`; `source: "extension"`): `"an extension"` for a Pi extension's `sendUserMessage` (the only user message nobody sent that Pi's RPC mode has) and a Codex sub-thread's, `"a background task"` for Claude Code's `<task-notification>` wake-up.
   Without `from`, the person sent it (`composer`, `queued`, `external`: an `hc send` without an envelope, text typed in the agent's TUI, a send the chat stopped tracking). An echo the chat didn't send and the adapter doesn't name is `external`, not another agent's.
 - **History.** Pi's session stores no sender on a user message, so after a reload an extension's message shows as the person's (a bubble); an `hc` report keeps its sender (its envelope is in the text). Codex's history keeps a sub-thread's.
