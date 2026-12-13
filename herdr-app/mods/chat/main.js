@@ -1590,8 +1590,10 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  // Edit and resend: the message's text back in the composer.
+  // Edit and resend: the message's text back in the composer. The person's own messages
+  // only: a report card (`from`) is another agent's.
   editResend(it, cx) {
+    if (it.kind !== "user" || it.from) return;
     this.composer.set(typedText(it));
     this.composer.focus();
     this.debug.mark();
@@ -2157,6 +2159,7 @@ export default class HerdrChat extends View {
       hostTab: host?.labels?.["herdr.tab"] ?? null, tabPanes: panes().filter((p) => p.tab === me?.tab).map((p) => ({ pane: p.pane, terminal: p.terminal, mod: p.mod ?? null })),
       shortcuts: this.keysReady ? shortcuts() : null, keyErrors: keyErrors, lastShortcut: this.lastShortcut ?? null, lastNewChat: this.lastNewChat ?? null,
       reports: this.store.items.filter((it) => it.kind === "user" && it.from).map((it) => it.id),
+      hover: this.hover, hoverActions: this.hover && this.hoverActions?.id === this.hover ? this.hoverActions.list : null,
       place: this.place, zoomed: me?.zoomed ?? null, zoomedPane: panes().find((p) => p.tab === me?.tab && p.zoomed)?.pane ?? null, paneTitle: me?.title ?? null, name: this.displayName(),
       tabName: spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me?.tab)?.name ?? null, host: host ? { address: host.address, status: host.status } : null,
       hostPane: this.hostPane()?.pane ?? null, focusedPane: focused()?.pane ?? null,
@@ -2277,6 +2280,7 @@ export default class HerdrChat extends View {
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
       enlarge: (p, size, cx) => this.enlarge(p, size, cx), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
+      traceActions: (id, list) => { this.hoverActions = { id, list }; },
       openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (url, cx) => this.openLink(url, cx), editResend: (it, cx) => this.editResend(it, cx),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),

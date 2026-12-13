@@ -7,7 +7,8 @@
 // UI state (`expanded`, `full`), the column width `colW`, and the actions
 // (toggle, more, copy, copied, enlarge, svgSize, openFile, openLink, editResend,
 // hover, setHover, svgHover, setSvgHover, groupOpen, modelName, now), and
-// traceThumb, debug only: the box each thumbnail is drawn at (the dump's thumbsSeen).
+// traceThumb, debug only: the box each thumbnail is drawn at (the dump's thumbsSeen);
+// traceActions, debug only: the buttons the hovered message shows (the dump's hoverActions).
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -70,17 +71,19 @@ function images(paths, sizes, owner, c) {
   }));
 }
 
-// Under a message: when it was, copy, and (user) edit and resend. Fades in
-// on hover; the run's footer, when given, stays.
+// Under a message: when it was, copy, and edit and resend (the person's own messages only:
+// not a report card, another agent's). Fades in on hover; the run's footer, when given, stays.
 function actions(it, footer, c, { align = "start", text } = {}) {
   const t = c.t;
   const on = it && c.hover === it.id;
+  const editable = it?.kind === "user" && !it.from;
+  if (on) c.traceActions(it.id, editable ? ["copy", "edit"] : ["copy"]);
   const btn = (id, ic, tip, fn) => h_flex().id(id).h(22).w(24).items_center().justify_center().rounded(6).cursor_pointer()
     .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(fn).child(icon(ic, 12.5));
   const acts = it ? h_flex().gap(2).items_center().opacity(on ? 1 : 0).transition("opacity", { duration: 120, easing: "ease-out" })
     .child(div().id(`ts-${it.id}`).px(4).text_size(11).text_color(t.dim).tooltip(absTime(it.ts)).child(relTime(it.ts, c.now)))
     .when(on, (e) => e.child(copyButton(`msg:${it.id}`, text ?? it.text ?? "", c, { size: 12.5 }))
-      .when(it.kind === "user", (x) => x.child(btn(`edit-${it.id}`, "pencil", "Edit and resend", (_e, cx) => c.editResend(it, cx)))))
+      .when(editable, (x) => x.child(btn(`edit-${it.id}`, "pencil", "Edit and resend", (_e, cx) => c.editResend(it, cx)))))
     : null;
   let foot = null;
   if (footer) {

@@ -12,6 +12,7 @@ app() { /opt/box/app.sh "$@"; }
 until_() { for _ in $(seq "${2:-100}"); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 . /home/box/live/env
 SCEN=$REPO/tests/fake-pi/scenarios/scene-long-extension.json # written by setup, in the box's copy
+HOVER=/tmp/scene-long-extension-hover.json # the hovered card's action buttons, from play
 # A row's y in the viewport and its height (layout px).
 row() { app dbg "next(([r['y'], (d['heightsSeen'].get(r['id']) or [[0,0]])[-1][1]] for r in d['rowsAt'] if r['id'] == '$1'), None)"; }
 user() { app dbg "[i['id'] for i in d['items'] if i['kind'] == 'user' and ($1)][0]"; }
@@ -51,6 +52,8 @@ PY
     # "Show all": the card's last line. The timeline starts 81 px down the window (the tab bar, the pane's title).
     at=$((81 + y + h - 18))
     app sequence "[[\"move\",900,450,434,$at,20],[\"sleep\",0.4],[\"click\",434,$at],[\"sleep\",0.8]]"
+    # The pointer is on the card: the buttons its action row shows (for check).
+    app dbg "[d['hover'], d['hoverActions']]" >"$HOVER"
     # Read through the opened card, down and up again, then up to the hc report.
     for _ in $(seq 10); do app scroll 900 450 -3; sleep 0.2; done
     for _ in $(seq 6); do app scroll 900 450 3; sleep 0.2; done
@@ -62,6 +65,9 @@ PY
     hc=$(user 'i["text"].startswith("Lint 1:")' 2>/dev/null || true)
     short=$(user 'i["text"] == "Short note from an extension."')
     reports=$(app dbg 'd["reports"]')
+    # A report card offers copy, not Edit and resend: that is for the person's own messages.
+    [ "$(jq -r '.[0]' "$HOVER")" = "$id" ] || { echo "FAIL the pointer on the hand-back card did not hover it: $(cat "$HOVER")"; exit 1; }
+    [ "$(jq -c '.[1]' "$HOVER")" = '["copy"]' ] || { echo "FAIL the report card's actions are $(jq -c '.[1]' "$HOVER"), not just copy"; exit 1; }
     has() { echo "$reports" | jq -e --arg x "$1" 'index($x) != null' >/dev/null; }
     [ -n "$hc" ] || { echo "FAIL the hc report's text still carries its <hc from> envelope: the host did not take its sender out"; exit 1; }
     [ "$(app dbg "[i.get('from') for i in d['items'] if i['id'] == '$hc'][0]")" = "t9 lint" ] || { echo "FAIL the hc report has no sender"; exit 1; }
