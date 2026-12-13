@@ -2,7 +2,7 @@
 // local commands and /compact, images, sessions/switch/new, the TUI hand-off.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { idle, strip, markers } from "./harness.ts";
 import { startClaude } from "../fake-claude/host.ts";
@@ -394,6 +394,44 @@ test("claude: /compact, an image prompt, sessions + switch + new, and the TUI ha
     await c.waitFor((x) => idle(x) && x.state.sessionFile === first && x.items.some((i) => i.text === "Red."), 5000);
     assert.ok((c.items as any[]).some((i) => i.kind === "notice" && /^Compacted the conversation \(\d+k tokens before\)\.$/.test(i.text)), "the compaction shows in history");
     h.artifact("claude-session-ops");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("claude: a session opened again is named by Claude Code's title (a /rename, else its own), not by its first command", async () => {
+  const h = await startClaude({ name: "claude-session-title", speed: 4, scenario: { default: [{ text: "ok: {prompt}" }] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "/context" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => /^## Context Usage/.test(i.text ?? "")), 5000, "local command answer");
+    await c.req("send", { text: "hello" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: hello"), 5000);
+    const file = c.state.sessionFile;
+    // The TUI titles a session on its own, and writes the title again as the session grows.
+    const aiTitle = () => appendFileSync(file, JSON.stringify({ type: "ai-title", aiTitle: "Greeting the agent", sessionId: file.replace(/^.*[\\/]/, "").replace(/\.jsonl$/, "") }) + "\n");
+    const reopen = async () => {
+      await c.req("new_session");
+      await c.waitFor((x) => idle(x) && x.state.sessionFile !== file, 5000);
+      assert.equal(c.state.sessionName, null);
+      await c.req("switch_session", { path: file });
+      await c.waitFor((x) => idle(x) && x.state.sessionFile === file && x.items.some((i) => i.text === "ok: hello"), 5000);
+    };
+    aiTitle();
+    await reopen();
+    assert.equal(c.state.sessionName, "Greeting the agent");
+    await h.waitTitle("Greeting the agent");
+    const { sessions } = await c.req("sessions");
+    assert.equal(sessions.find((s: any) => s.path === file).name, "Greeting the agent", "the session list shows it too");
+
+    await c.req("set_name", { name: "Pelican research" });
+    await c.waitFor((x) => x.state.sessionName === "Pelican research", 2000);
+    aiTitle();
+    await reopen();
+    assert.equal(c.state.sessionName, "Pelican research", "the user's own name wins");
+    await h.waitTitle("Pelican research");
+    h.artifact("claude-session-title");
   } finally {
     await h.stop();
   }

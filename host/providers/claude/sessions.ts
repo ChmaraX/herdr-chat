@@ -103,12 +103,14 @@ export function describeSession(path: string): SessionInfo | null {
     return null;
   }
   let name: string | null = null;
+  let aiTitle: string | null = null;
   let first = "";
   let count = 0;
   let cwd: string | null = null;
   const ids = new Set<string>();
   for (const r of readTranscript(path)) {
     if (r.type === "custom-title" && typeof r.customTitle === "string") name = r.customTitle || null;
+    if (r.type === "ai-title" && typeof r.aiTitle === "string") aiTitle = r.aiTitle || null;
     if (!cwd && typeof r.cwd === "string" && r.cwd) cwd = r.cwd;
     if (r.isSidechain) continue;
     const p = promptText(r);
@@ -121,7 +123,7 @@ export function describeSession(path: string): SessionInfo | null {
       count++;
     }
   }
-  return { path, name, firstMessage: first, modified: st.mtimeMs, messageCount: count, cwd };
+  return { path, name: name ?? aiTitle, firstMessage: first, modified: st.mtimeMs, messageCount: count, cwd };
 }
 
 /**
