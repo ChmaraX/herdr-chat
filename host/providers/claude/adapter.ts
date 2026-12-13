@@ -188,7 +188,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.stopTimers();
       host.emit({ type: "exited", code: info.code, signal: info.signal, stderrTail: info.stderr, ...(info.spawnError ? { spawnError: info.spawnError } : {}), command: this.opts.command });
     };
-    this.emit({ type: "session", id, file: this.file, ...(resume || fork ? {} : { name: null }) });
+    // A resumed session has the title Claude Code keeps for it: a /rename, else its own.
+    this.emit({ type: "session", id, file: this.file, ...(fork ? {} : { name: resume ? describeSession(this.file)?.name ?? null : null }) });
     this.startWatchdog();
     // MCP servers can hold up initialize; 30 s as T3 does.
     const init: Rec = await p.control({ subtype: "initialize" }, 30_000);
