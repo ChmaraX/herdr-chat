@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // herdr-chat-host: serve | run | tui-session | inspect | send | op | build
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { Chat } from "./chat.ts";
 import { Attachments } from "./attachments.ts";
 import { ChatServer } from "./server.ts";
-import { Terminal } from "./terminal.ts";
+import { Terminal, type TermState } from "./terminal.ts";
 import { writeRegistry, readRegistry, pidAlive } from "./registry.ts";
 import { claimChat } from "./claim.ts";
 import type { RegistryEntry } from "./registry.ts";
@@ -21,11 +21,16 @@ import { appHomeOf, labelSelf, newChatId, planSubagent } from "./subagent.ts";
 import { readChatConfig } from "./settings.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
+import { dropAsChat, startProxies } from "./proxy/index.ts";
+import { useProxies } from "./providers/env.ts";
 
-const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--after-pid <pid> [--model <provider/id>] [--thinking <level>]] [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
+const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--after-pid <pid> [--model <provider/id>] [--thinking <level>]] [--app-home <dir>] [--task=<text>] [--<provider> <cmd>] [-- <agent args>]
+  (--task: the first message, sent once the agent is ready; the terminal reports working from its first status until that turn ends)
   (--app-home: the Herdr app's home, whose app it asks to close its hidden pane once its chat's pane is gone; default $HERDR_APP_HOME, else ~/.config/herdr-app)
   (--provider defaults to the chat's registered provider, else pi; --pi <cmd> or HERDR_CHAT_PI picks the pi binary)
 herdr-chat-host run     [--provider pi|claude|codex|agy|omp|devin] [--session <file>] [--cwd <dir>] [-- <agent args>]
+herdr-chat-host run     --tui <agent> -- <the agent's TUI arguments>
+  (bin/as-chat/<agent>: the TUI's command line, read by the agent's adapter into chat arguments and a launch task)
   (a sub-agent chat, for \`hc run\`: a fresh chat id, the app's state dir and the chat mod's config.json, labels its own terminal)
 herdr-chat-host tui-session --provider <id> --terminal <json> --cwd <dir> [--label <session>]
   (Continue as chat: the TUI's process and the session it has open, as JSON {pid, group, session, model, thinking, args}; exit 2 with why not.
@@ -53,6 +58,7 @@ function defaultStateDir(): string {
 }
 
 async function serve(a: Args, extra: { hint?: string; warning?: string | null } = {}): Promise<void> {
+  if (process.env.PATH) process.env.PATH = dropAsChat(process.env.PATH);
   const chatId = a.flags.get("chat")?.[0] ?? die("serve needs --chat");
   if (!/^[\w.-]+$/.test(chatId)) die("--chat must be [A-Za-z0-9_.-]");
   const cwd = resolve(a.flags.get("cwd")?.[0] ?? process.cwd());
@@ -142,16 +148,26 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     onShutdown: () => void exit(0),
   });
   const server = new ChatServer(chat, token, log);
-  chat.onTerminalState = (s, m) => term.status(s, m);
+  // A launch task: `hc wait` right after `hc run` waits for it, so the terminal is working until its turn ends.
+  const task = a.flags.get("task")?.[0] || null;
+  let launching = Boolean(task);
+  // The chat's real state, reported as is once the launch task is in (it may end without a run: /name).
+  let real: [TermState, string | undefined] = ["idle", undefined];
+  chat.onTerminalState = (s, m) => {
+    real = [s, m];
+    term.status(launching && s === "idle" ? "working" : s, m);
+  };
   chat.sinks.push({
     patch: (p) => {
       term.observe(p.upsert);
       term.title(chat.chatTitle());
+      if ("dialog" in p.state) term.dialog(chat.state.dialog);
     },
     snapshot: () => {
       term.reset();
       term.observe(chat.timeline.items);
       term.title(chat.chatTitle());
+      term.dialog(chat.state.dialog);
     },
     toast: (level, text) => term.line(`${level === "info" ? "·" : "!"} ${text}`),
     bye: () => {},
@@ -160,12 +176,20 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     chat.send({ text, source: "external", ...(from ? { from } : {}) }).catch((e) => term.line(`! ${e instanceof Error ? e.message : e}`));
   };
   term.onAbort = () => void chat.abort();
+  term.onAnswer = (answer) => {
+    try {
+      chat.dialogAnswer(answer);
+    } catch (e) {
+      term.line(`! ${e instanceof Error ? e.message : e}`);
+    }
+  };
 
   // Its chat's pane closed: its own hidden pane (and the tab) closes, then it exits (panewatch.ts).
   // Only then is the chat closed: any other end (a restart, its kill, a take-over) leaves a composer
   // that still holds the attachments.
+  const appHome = resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir()));
   const watch = terminalId
-    ? new PaneWatch({ chat: chatId, terminal: terminalId, appHome: resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir())),
+    ? new PaneWatch({ chat: chatId, terminal: terminalId, appHome,
         hc: process.env.HERDR_CHAT_HC || "hc", log, onGone: () => {
           attachments.clear();
           void exit(0);
@@ -215,7 +239,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   term.line(`herdr-chat-host · chat ${chatId} · ${cwd}`);
   if (extra.hint) term.line(extra.hint);
   if (extra.warning) term.line(`! ${extra.warning}`);
-  term.status("idle");
+  term.status(launching ? "working" : "idle");
   term.title(chat.chatTitle());
   term.start();
   watch?.start();
@@ -226,7 +250,21 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     log(`waiting up to ${waitMs} ms for pid ${afterPid} to exit`);
     for (const t0 = Date.now(); pidAlive(afterPid!) && Date.now() - t0 < waitMs; ) await new Promise((r) => setTimeout(r, 100));
   }
+  useProxies(await startProxies({ appHome, cwd, log }));
   chat.start(entry.sessionFile);
+  if (task) {
+    chat.send({ text: task, source: "external" }).then(
+      () => {
+        launching = false;
+        term.status(...real);
+      },
+      (e) => {
+        launching = false;
+        term.status("error", `the launch task: ${e instanceof Error ? e.message : e}`);
+        term.line(`! the launch task: ${e instanceof Error ? e.message : e}`);
+      },
+    );
+  }
   if (handModel || handThinking) {
     void chat.whenReady().then(async () => {
       if (chat.state.phase === "conflict") return;
@@ -273,7 +311,7 @@ async function main(): Promise<void> {
       let plan;
       try {
         const appHome = appHomeOf(process.env, homedir());
-        plan = planSubagent({ args: a, env: process.env, cwd: process.cwd(), home: homedir(), config: readChatConfig(appHome), chat: newChatId() });
+        plan = planSubagent({ args: a, env: process.env, cwd: process.cwd(), home: homedir(), config: readChatConfig(appHome), chat: newChatId(), read: (f) => readFileSync(f, "utf8") });
       } catch (e) {
         die(e instanceof Error ? e.message : String(e));
       }

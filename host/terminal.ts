@@ -4,6 +4,8 @@ import type { Readable, Writable } from "node:stream";
 import type { WireItem } from "./timeline.ts";
 import { typedText } from "./skill.ts";
 import { parseHcEnvelope } from "./sender.ts";
+import type { Dialog } from "./chat.ts";
+import { askLines, move, openAsk, readAnswer, selectedLine, type DialogAnswer, type TermAsk } from "./termdialog.ts";
 
 export type TermState = "working" | "blocked" | "done" | "error" | "idle";
 
@@ -28,6 +30,8 @@ export class InputParser {
   private escTimer: NodeJS.Timeout | null = null;
   onSubmit: (text: string) => void = () => {};
   onAbort: () => void = () => {};
+  /** An arrow key, or Enter with nothing typed (`hc keys <t> down enter`). */
+  onKey: (key: "up" | "down" | "enter") => void = () => {};
 
   feed(chunk: string): void {
     if (this.escTimer) {
@@ -78,6 +82,7 @@ export class InputParser {
             this.pending = rest;
             return;
           }
+          if (j === i + 2 && (s[j] === "A" || s[j] === "B")) this.onKey(s[j] === "A" ? "up" : "down");
           i = j + 1;
           continue;
         }
@@ -94,6 +99,7 @@ export class InputParser {
         const text = this.buf;
         this.buf = "";
         if (text.trim()) this.onSubmit(text);
+        else this.onKey("enter");
         i++;
         if (ch === "\r" && s[i] === "\n") i++;
         continue;
@@ -141,8 +147,10 @@ export class Terminal {
   private isTty: boolean;
   /** The provider, reported as `app=` in OSC 7501 so Herdr shows its icon. */
   private app: string;
+  private ask: TermAsk | null = null;
   onSubmit: (text: string, from?: string) => void = () => {};
   onAbort: () => void = () => {};
+  onAnswer: (a: DialogAnswer) => void = () => {};
 
   constructor(out: Writable, input: Readable | null, app: string) {
     this.out = out;
@@ -151,9 +159,44 @@ export class Terminal {
     this.isTty = !!(input as NodeJS.ReadStream | null)?.isTTY;
     this.parser.onSubmit = (raw) => {
       const { text, from } = parseHcEnvelope(raw);
-      if (text.trim()) this.onSubmit(text, from);
+      if (!text.trim()) return;
+      // While a dialog is open, text answers it. `hc send` wraps every text in its envelope (a parent's answer, a
+      // helper's report, the core's notes): a sent text answers only by a choice, anything else stays a message.
+      if (this.ask && this.answer(text, from === undefined)) return;
+      this.onSubmit(text, from);
     };
     this.parser.onAbort = () => this.onAbort();
+    this.parser.onKey = (key) => {
+      if (!this.ask) return;
+      if (key === "enter") return this.answer(null);
+      const next = move(this.ask, key === "up" ? -1 : 1);
+      if (!next) return;
+      this.ask = next;
+      this.line(selectedLine(next));
+    };
+  }
+
+  /** The chat's open dialog (state.dialog): printed once; until it closes, typed input answers it. */
+  dialog(d: Dialog | null): void {
+    if (d?.id === this.ask?.dialog.id) return;
+    this.ask = d ? openAsk(d) : null;
+    if (this.ask) this.line(askLines(this.ask));
+  }
+
+  /** Whether `text` was taken as the dialog's answer. A text that isn't one is refused with why when `typed`. */
+  private answer(text: string | null, typed = true): boolean {
+    const r = readAnswer(this.ask!, text, !typed);
+    if ("error" in r) {
+      if (typed) this.line(`! ${r.error}`);
+      return typed;
+    }
+    if ("next" in r) {
+      this.ask = r.next;
+      this.line(askLines(r.next));
+      return true;
+    }
+    this.onAnswer(r.answer);
+    return true;
   }
 
   start(): void {
