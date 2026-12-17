@@ -31,6 +31,7 @@ import { v_flex, h_flex, Popup } from "gpui-base";
 import { agents, appHome, closeOverlay, readTextFile, focused, hc, home, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
+import { PLATFORM } from "./platform.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
@@ -141,6 +142,7 @@ export default class HerdrChat extends View {
       // A paste still being saved has no file yet: pasteImage detaches the one that comes.
       onRemoveChip: (ch) => { if (ch.path) this.req("detach_image", { path: ch.path }).catch(() => {}); },
       skills: () => this.commandList().filter((c) => c.source === "skill").map((c) => ({ command: c.name, name: c.name.replace(/^skill:/, "") })),
+      dictation: { req: (op, opts) => this.req(op, {}, null, opts), enabled: () => this.updater.cfg?.dictation === true && !PLATFORM.win },
     });
     this.conn = new Connection({
       chat: this.chat,
@@ -2052,6 +2054,7 @@ export default class HerdrChat extends View {
 
   close() {
     if (this.viewer || this.termbar) return;
+    this.composer?.dictation.cancel();
     owners.delete(this.uid);
     // A sub-agent's host is its parent's: closing its peek or its tab leaves it running.
     if (this.sub || this.conn.hostTerminal()?.parent) {
@@ -2170,7 +2173,7 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()],
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
-      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), chipsDrawn: this.composer.drawn, focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
+      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), chipsDrawn: this.composer.drawn, focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null, dictation: this.composer.dictation.state?.phase ?? null },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,

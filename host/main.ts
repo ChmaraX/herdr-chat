@@ -19,6 +19,7 @@ import { parseArgs } from "./args.ts";
 import type { Args } from "./args.ts";
 import { appHomeOf, labelSelf, newChatId, planSubagent } from "./subagent.ts";
 import { readChatConfig } from "./settings.ts";
+import { Dictation } from "./dictation.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
 
@@ -125,12 +126,15 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   let shuttingDown = false;
   let registryCheck: NodeJS.Timeout | undefined;
   const attachments = new Attachments(join(stateDir, "attachments", chatId));
+  const appHome = resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir()));
+  const dictation = new Dictation(readChatConfig(appHome).dictation, join(stateDir, "dictation", chatId));
   const term = new Terminal(process.stdout, process.stdin, herdrApp(provider));
   const chat = new Chat({
     chat: chatId, cwd, session, adapter, terminal: terminalId, log,
     afterPid: handOver ? afterPid : null,
     imageDir: join(stateDir, "images", chatId),
     attachments,
+    dictation,
     stateDir,
     hcCommand: process.env.HERDR_CHAT_HC || "hc",
     ...(Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) > 0 ? { handoffPollMs: Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) } : {}),
@@ -165,9 +169,10 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   // Only then is the chat closed: any other end (a restart, its kill, a take-over) leaves a composer
   // that still holds the attachments.
   const watch = terminalId
-    ? new PaneWatch({ chat: chatId, terminal: terminalId, appHome: resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir())),
+    ? new PaneWatch({ chat: chatId, terminal: terminalId, appHome,
         hc: process.env.HERDR_CHAT_HC || "hc", log, onGone: () => {
           attachments.clear();
+          dictation.cancel();
           void exit(0);
         } })
     : null;
@@ -176,6 +181,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     shuttingDown = true;
     log("shutting down");
     watch?.stop();
+    dictation.cancel();
     clearInterval(registryCheck);
     try {
       await chat.stopAgent();
@@ -193,6 +199,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => void exit(0));
   process.on("exit", () => {
     chat.killAgent();
+    dictation.cancel();
     release();
   });
   process.on("uncaughtException", (e) => {

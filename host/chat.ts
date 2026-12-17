@@ -24,6 +24,7 @@ import { SessionCatalog } from "./sessions.ts";
 import type { SessionList } from "./sessions.ts";
 import { loadImages } from "./clipboard.ts";
 import type { Attachments } from "./attachments.ts";
+import type { Dictation } from "./dictation.ts";
 import type { ImageFile } from "./imagesize.ts";
 import { Renderer, diffLines, warmRender } from "./render.ts";
 import { presentTool, prettyArgs } from "./tools.ts";
@@ -137,6 +138,8 @@ export type ChatOptions = {
   imageDir?: string | null;
   /** The composer's pasted and dropped images (<stateDir>/attachments/<chat>). The folder outlives this host: main.ts removes it once the chat's pane is gone. */
   attachments: Attachments;
+  /** The composer's dictation (dictation_start/stop/cancel); absent: the requests fail as when it's off. */
+  dictation?: Dictation | null;
   /** The state dir: other chats' registries (take_over) and the hand-off file (<stateDir>/handoff/<chat>.json). */
   stateDir?: string | null;
   /** The `hc` binary that watches the hand-off's terminal. */
@@ -1723,6 +1726,7 @@ export class Chat {
   }
 
   async shutdown(): Promise<void> {
+    this.opts.dictation?.cancel();
     this.stopHandoffWatch();
     for (const s of this.sinks) s.bye("shutdown");
     await this.stopAgent();
@@ -1803,6 +1807,16 @@ export class Chat {
         return this.clipboardImage();
       case "attach_image":
         return this.opts.attachments.fromFile(String(a.path ?? ""));
+      case "dictation_start":
+        if (!this.opts.dictation) throw new Error("Dictation isn't available in this chat");
+        await this.opts.dictation.start();
+        return {};
+      case "dictation_stop":
+        if (!this.opts.dictation) throw new Error("Dictation isn't available in this chat");
+        return this.opts.dictation.stop();
+      case "dictation_cancel":
+        this.opts.dictation?.cancel();
+        return {};
       case "detach_image":
         return this.detachImage(String(a.path ?? ""));
       case "sweep_attachments":

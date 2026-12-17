@@ -780,3 +780,16 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 - **The envelope never reaches a client.** The host strips `<hc …>…</hc>` from a user item's `text`, and from queued texts (`queue.steering`, `queue.followUp`, the sender in `…From`).
 - **The mod follows one rule** (`cards.js` `user()`): a user item with `from` is a report card ("from t7 review", "from an extension"), folded to its first lines when long, its text one view per paragraph, with copy but not Edit and resend; else a bubble. The mod parses no message text. Before v3.12 a host sent extension messages without `from` (bubbles) and could send an `hc` envelope in `text`; a v3.12 mod shows such an envelope as text.
 - **`hc read`.** The transcript prints a user line with a sender as `> [t7 review] text`.
+
+## v3.13: dictation (additive)
+
+### Ops
+
+| op | args | result | notes |
+|---|---|---|---|
+| `dictation_start` | | `{}` | starts recording the microphone with sox's `rec` (16 kHz mono WAV in `<stateDir>/dictation/<chat>/rec-*/`), answered once `rec` runs. One recording per chat: a new start ends the last. An error, its message for the person: dictation is off (no `dictation.model` in settings.json), Windows, or `rec` not found |
+| `dictation_stop` | | `{text}` | ends the recording (SIGINT, so sox writes the WAV header; SIGTERM after 3 s) and transcribes it with whisper.cpp's `whisper-cli -m <model> -l <language> -nt -np`. `text` is "" when nothing was said: whisper's silence markers (`[BLANK_AUDIO]`…) and what it makes up on a near-silent clip are dropped. The recording is removed. An error: not recording, nothing recorded, `whisper-cli` not found, or a transcription over 60 s |
+| `dictation_cancel` | | `{}` | ends the recording without transcribing it and removes it |
+
+- **The host.** `host/dictation.ts`. The settings are read when the host starts (`settings.ts` `dictationSettings`), so a change applies to a new chat. A recording ends by itself after 120 s (`rec … trim 0 120`), and the host's shutdown, its exit and its pane closing end one that's running.
+- **The mod.** `mods/chat/dictation.js`. A Space held 400 ms in the composer starts it (a timer from the key-down, not the key's repeats: they may be off), while the composer's text takes a typed space (no menu or card); a shorter press types a space as before. The spaces typed during the hold are removed. The release stops it; a release under 300 ms after the recording started cancels it. The text goes where Space was pressed if the composer is as it was, else at the cursor, as one edit (one undo). The field losing focus, the composer clearing (a send) and the chat closing cancel it. A row under the text shows starting, listening, transcribing or the error. On only when the person's settings.json has `dictation.model` (`connection.js` `readConfig`) and not on Windows. An older host answers "Unknown op", shown as the error.

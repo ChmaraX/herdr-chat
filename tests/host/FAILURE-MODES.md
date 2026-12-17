@@ -70,6 +70,16 @@ the test that has to catch it; "not covered" rows are known gaps
 | Abort while a dialog is open hangs Pi | `steer-abort.test.ts` "Esc while a dialog is open" |
 | A steer shows up twice (queue strip and timeline) or never | `steer-abort.test.ts` "steer during a tool": queue strip while queued, then one `queued` user item |
 
+## Dictation (`dictation.test.ts`)
+
+| Failure | Test |
+|---|---|
+| The transcript lost, or the settings' model and language not used | "start, then stop": a stand-in `rec` and `whisper-cli`; `dictation_stop` answers the stand-in's text, and `whisper-cli` got `-m <model> -l fr` |
+| Silence typed as text (`[BLANK_AUDIO]`, the "Sous-titres réalisés par…" whisper makes up) | "start, then stop": both answer `{text: ""}` |
+| `rec` left recording, or a recording left on disk, after a cancel or the host's exit | "cancel and the host's exit": the stand-in's pid is gone and `<stateDir>/dictation/<chat>` is empty after each |
+| Dictation running when the person didn't turn it on, or a missing program shown as a vague error | "off without a model": `dictation_start` fails with "Dictation is off…"; "Dictation needs sox's rec (… not found)", "Dictation needs whisper.cpp's whisper-cli (… not found)", and no recording left |
+| A held Space in the mod (hold time, spaces removed, text placement, focus loss) | not covered: the box scene of the PR that added it |
+
 ## Composer images (`attachments.test.ts`; E2E `thumb`, `paste`)
 
 | Failure | Test |
