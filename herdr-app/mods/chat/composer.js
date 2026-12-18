@@ -324,7 +324,7 @@ export class Composer {
     return v_flex().w_full().rounded(14).border_1().border_color(this.focused ? alpha(t.accent, 0.55) : t.input).bg(t.surface)
       .when(this.focused, (e) => e.shadow_sm())
       .child(wrap)
-      .children([dictationRow(this.dictation.state, t)].filter(Boolean))
+      .children([dictationRow(this.dictation.state, this.dictation.live, t)].filter(Boolean))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).pb(6).gap(6).flex_wrap().children(chips)))
       .child(h_flex().h(42).pl(8).pr(6).gap(4).items_center()
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
@@ -333,20 +333,37 @@ export class Composer {
 }
 
 // Under the text while dictating: listening (a dot), starting or transcribing (a spinner), or what failed.
-function dictationRow(st, t) {
-  if (!st) return null;
+// A live dictation shows only what failed: the text and its caret say the rest.
+function dictationRow(st, live, t) {
+  if (!st || (live && st.phase !== "error")) return null;
   const row = h_flex().px(14).pb(6).gap(6).items_center().text_size(12);
   if (st.phase === "listening") return row.text_color(t.foreground).child(div().w(8).h(8).rounded(4).bg(t.blocked)).child("Listening… release Space to transcribe");
   if (st.phase === "error") return row.text_color(t.blocked).child(st.message);
   return row.text_color(t.muted).child(spinner(12, t.muted)).child(st.phase === "starting" ? "Starting the microphone…" : "Transcribing…");
 }
 
-// What a live dictation heard so far, fainter than typed text; its last words when it's longer than the line.
+// What a live dictation heard so far, fainter than typed text (its last words when it's longer than the
+// line), then a caret as tall as the voice is loud, its color turning while you speak.
 function liveTokenEl(tok, st, t) {
-  const text = st?.live && st.phase !== "error" ? st.partial : "";
-  if (!text) return div();
-  return div().when(st.lead, (e) => e.pl(4)).max_w(Math.max(40, tok.available_width)).overflow_hidden().whitespace_nowrap().text_ellipsis_start()
-    .text_color(alpha(t.foreground, 0.45)).child(text);
+  if (!st?.live || st.phase === "error") return div();
+  const lh = Math.max(16, Math.round(tok.line_height));
+  const max = lh - 4;
+  const level = st.phase === "listening" ? st.level ?? 0 : 0;
+  const color = level < 0.08 ? t.muted : hue((Date.now() / 1000) * 140);
+  const caret = v_flex().h(max).justify_end().child(div().w(7).h(Math.max(2, Math.round(level * max))).rounded(1).bg(color));
+  const text = st.partial
+    ? div().max_w(Math.max(40, tok.available_width - 12)).overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_color(alpha(t.foreground, 0.45)).child(st.partial)
+    : null;
+  return h_flex().h(lh).items_center().gap(1).when(st.lead, (e) => e.pl(4)).children([text, caret].filter(Boolean));
+}
+
+// A bright color at `deg` around the color wheel, as #rrggbb.
+function hue(deg) {
+  const f = (n) => {
+    const k = (n + deg / 30) % 12;
+    return Math.round(255 * (0.6 - 0.32 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0");
+  };
+  return `#${f(0)}${f(8)}${f(4)}`;
 }
 
 // The pill a skill token draws in the text (cards.js draws the same in a sent message).

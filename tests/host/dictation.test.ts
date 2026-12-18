@@ -153,12 +153,12 @@ test("dictation: off without a model, and a missing program says which", { skip:
 test("dictation: live, peek answers the text so far and the server gives the final text", { skip: POSIX_ONLY }, async () => {
   const t = tools();
   const f = (name: string) => join(t.dir, name);
-  // A rec that writes as it records, and a whisper-server that answers whisper.out to any clip.
+  // A rec that writes noise as it records, and a whisper-server that answers whisper.out to any clip.
   writeFileSync(f("rec-live"), `#!/bin/sh
 trap 'exit 0' INT
 trap 'exit 143' TERM
 echo $$ > '${f("rec.pid")}'
-head -c 40000 /dev/zero > "$8"
+head -c 40000 /dev/urandom > "$8"
 while :; do /bin/sleep 0.05; done
 `, { mode: 0o755 });
   writeFileSync(f("whisper-server"), `#!${process.execPath}
@@ -186,12 +186,14 @@ require("node:http").createServer((req, res) => {
       await sleep(POLL_MS * 5);
     }
     assert.equal(peeked, "Hello so far");
+    const { level } = (await c.req("dictation_peek")) as { level: number };
+    assert.ok(level > 0.5, `random noise is loud: level ${level}`);
     const args = readFileSync(f("server.args"), "utf8").split("\n");
     assert.equal(args[args.indexOf("-l") + 1], "fr");
     t.say(" Hello, all of it.\n");
     assert.deepEqual(await c.req("dictation_stop"), { text: "Hello, all of it." });
     assert.equal(existsSync(f("whisper.args")), false, "the server transcribed, not whisper-cli");
-    assert.deepEqual(await c.req("dictation_peek"), { text: "" }, "nothing once stopped");
+    assert.deepEqual(await c.req("dictation_peek"), { text: "", level: 0 }, "nothing once stopped");
     const server = Number(readFileSync(f("server.pid"), "utf8"));
     assert.equal(alive(server), true, "the server stays for the next dictation");
     await h.stop();

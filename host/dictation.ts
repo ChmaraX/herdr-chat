@@ -4,7 +4,7 @@
 // With `live`, a `whisper-server` transcribes the recording so far while it
 // runs (`peek`), and the final text too.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { IS_WIN } from "./platform.ts";
@@ -23,6 +23,10 @@ const PARTIAL_MIN_BYTES = EMPTY_WAV_BYTES + 32_000;
 const SERVER_READY_MS = 30_000;
 /** The server holds the model in memory: it ends once dictation is unused this long. */
 const SERVER_IDLE_MS = 120_000;
+/** The level is the loudness of the last 50 ms, from this quiet (0) to this loud (1), in dBFS. */
+const LEVEL_BYTES = 1600;
+const LEVEL_FLOOR_DB = -55;
+const LEVEL_CEIL_DB = -15;
 
 type Recording = { proc: ChildProcess; dir: string; wav: string; exited: Promise<void>; stderr: string[]; partial: string; timer?: NodeJS.Timeout };
 
@@ -47,7 +51,7 @@ export class Dictation {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const dir = mkdtempSync(join(this.dir, "rec-"));
     const wav = join(dir, "in.wav");
-    const proc = spawn(s.rec, ["-q", "-c", "1", "-r", "16000", "-b", "16", wav, "trim", "0", String(MAX_RECORD_SECONDS)], { stdio: ["ignore", "ignore", "pipe"] });
+    const proc = spawn(s.rec, ["-q", "-c", "1", "-r", "16000", "-b", "16", wav, "--buffer", "1024", "trim", "0", String(MAX_RECORD_SECONDS)], { stdio: ["ignore", "ignore", "pipe"] });
     const stderr: string[] = [];
     proc.stderr?.on("data", (b: Buffer) => stderr.push(b.toString("utf8")));
     const exited = new Promise<void>((resolve) => proc.once("close", () => resolve()));
@@ -70,9 +74,10 @@ export class Dictation {
     return { live: true };
   }
 
-  /** The text of the recording so far (live only), "" until there is some. */
-  peek(): { text: string } {
-    return { text: this.current?.partial ?? "" };
+  /** The text of the recording so far (live only), "" until there is some, and how loud it is now (0 to 1). */
+  peek(): { text: string; level: number } {
+    const rec = this.current;
+    return { text: rec?.partial ?? "", level: rec ? level(rec.wav) : 0 };
   }
 
   /** One partial at a time, each on the recording so far, until the recording ends. */
@@ -229,6 +234,26 @@ function sofar(wav: string): Buffer {
   out.writeUInt32LE(36 + even, 4);
   out.writeUInt32LE(even, 40);
   return out;
+}
+
+function level(wav: string): number {
+  let fd: number | undefined;
+  try {
+    fd = openSync(wav, "r");
+    const n = statSync(wav).size - EMPTY_WAV_BYTES;
+    const len = Math.min(LEVEL_BYTES, n - (n % 2));
+    if (len <= 0) return 0;
+    const b = Buffer.alloc(len);
+    readSync(fd, b, 0, len, EMPTY_WAV_BYTES + n - (n % 2) - len);
+    let sum = 0;
+    for (let i = 0; i < len; i += 2) sum += b.readInt16LE(i) ** 2;
+    const db = 20 * Math.log10(Math.sqrt(sum / (len / 2)) / 32768 || 1e-9);
+    return Math.max(0, Math.min(1, (db - LEVEL_FLOOR_DB) / (LEVEL_CEIL_DB - LEVEL_FLOOR_DB)));
+  } catch {
+    return 0;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 function size(path: string): number {

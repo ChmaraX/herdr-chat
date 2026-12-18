@@ -166,7 +166,7 @@ and transcribes on this computer with whisper.cpp's `whisper-cli` (macOS:
 `model` names. `language` is whisper's `-l` (`auto` by default, or `en`,
 `fr`…); `rec` and `whisper` name the two programs when they aren't on
 `PATH`. `live: true` shows the text, fainter, in the composer while you
-speak: whisper.cpp's `whisper-server` (`server` names it when it isn't on
+speak, with a caret as tall as your voice is loud: whisper.cpp's `whisper-server` (`server` names it when it isn't on
 `PATH`) keeps the model loaded and transcribes the recording so far about
 twice a second, and gives the final text faster. It starts with the first
 dictation and ends after 2 minutes unused. A short press still types a space. On macOS, the first recording

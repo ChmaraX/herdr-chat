@@ -12,7 +12,9 @@ const MIN_RECORD_MS = 300;
 const STOP_TIMEOUT_MS = 70000;
 /** X11 can repeat a held key as release + press pairs: a release is real once no press follows this soon. */
 const RELEASE_SETTLE_MS = 80;
-const PEEK_EVERY_MS = 250;
+const PEEK_EVERY_MS = 80;
+/** A level falls by this much each peek: the caret drops smoothly between words. */
+const LEVEL_FALL = 0.6;
 /** Where a live dictation's text goes: a zero-width token in the field, drawn by `liveTokenEl`. */
 export const LIVE_TOKEN = { id: "dictation:live", text: "\u200b" };
 
@@ -24,6 +26,7 @@ export class Dictation {
     this.press = 0; // the Space press being held: a new number per press, 0 when up
     this.released = 0; // the release waiting to be sure it's the person's
     this.presses = 0;
+    this.live = false; // the last start was live: its rows aren't shown
   }
 
   get busy() {
@@ -32,7 +35,10 @@ export class Dictation {
 
   // `canStart`: the composer's text takes a typed space now (no menu or card).
   keyDown(e, composer, canStart, cx) {
-    if (e.key === "enter" && this.state?.live && this.busy) return cx.stop_propagation(); // not the half-heard text
+    if (e.key !== "space" && this.state?.live && this.busy) {
+      if (e.key === "escape") this.cancel(cx);
+      return cx.stop_propagation(); // the selected token would be typed over
+    }
     if (e.key !== "space" || anyModifier(e.modifiers)) return;
     this.released = 0; // the release just before was a repeat's, not the person's
     if (this.busy) return cx.stop_propagation(); // the held key's repeats
@@ -79,11 +85,14 @@ export class Dictation {
       st.phase = "listening";
       st.since = Date.now();
       if (st.released) return this.stop(st, composer, cx);
+      this.live = Boolean(live);
       if (live) {
         st.lead = st.at > 0 && !/\s/.test(composer.ta.value()[st.at - 1]); // the space the final text will get
         composer.ta.set_selected_range({ start: st.at, end: st.at });
         composer.ta.replace_with_token(LIVE_TOKEN);
-        st.live = true;
+        // Selected, the field draws no caret of its own: the token draws one.
+        composer.ta.set_selected_range({ start: st.at, end: st.at + LIVE_TOKEN.text.length });
+        st.live = this.live = true;
         this.peek(st, cx);
       }
       cx.notify();
@@ -94,9 +103,10 @@ export class Dictation {
     cx.spawn(async (cx) => {
       while (this.state === st && st.phase === "listening") {
         try {
-          const { text } = await this.req("dictation_peek");
-          if (this.state === st && st.phase === "listening" && text !== st.partial) {
+          const { text, level } = await this.req("dictation_peek");
+          if (this.state === st && st.phase === "listening") {
             st.partial = String(text ?? "");
+            st.level = Math.max(Number(level) || 0, (st.level ?? 0) * LEVEL_FALL);
             cx.notify();
           }
         } catch {

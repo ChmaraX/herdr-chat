@@ -1814,7 +1814,7 @@ export class Chat {
         if (!this.opts.dictation) throw new Error("Dictation isn't available in this chat");
         return this.opts.dictation.stop();
       case "dictation_peek":
-        return this.opts.dictation?.peek() ?? { text: "" };
+        return this.opts.dictation?.peek() ?? { text: "", level: 0 };
       case "dictation_cancel":
         this.opts.dictation?.cancel();
         return {};
