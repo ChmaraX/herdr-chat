@@ -60,8 +60,8 @@ export function cardLive(card, children) {
 }
 
 // state: ChatState. Returns rows: {id, kind: "item"|"group"|"footer"|"activity", ...},
-// with `rows.children` (childrenOf) for the agent cards.
-export function buildRows(items, state) {
+// with `rows.children` (childrenOf) for the agent cards. `hideMcp`: no MCP startup notice.
+export function buildRows(items, state, { hideMcp = false } = {}) {
   const rows = [];
   rows.children = childrenOf(items);
   let group = null;
@@ -94,7 +94,8 @@ export function buildRows(items, state) {
     if (it.parent) continue; // nested under its agent card
     // An extension's notify that repeats an earlier one word for word (a startup
     // warning again after a resume): the first one says it.
-    if (it.kind === "notice" && it.source === "notify") {
+    if (hideMcp && it.kind === "notice" && it.source === "mcp") continue;
+    if (it.kind === "notice" && (it.source === "notify" || it.source === "mcp")) {
       const key = `${it.level}:${it.text ?? (it.spans ?? []).map((x) => x.text).join("")}`;
       if (notified.has(key)) continue;
       notified.add(key);

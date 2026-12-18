@@ -371,8 +371,8 @@ export class Chat {
     for (const s of this.sinks) s.toast(level, text);
   }
 
-  notice(level: NoticeItem["level"], text: string, source: NoticeItem["source"] = "host"): string {
-    const n = this.timeline.addNotice(level, source, text);
+  notice(level: NoticeItem["level"], text: string, source: NoticeItem["source"] = "host", summary?: string): string {
+    const n = this.timeline.addNotice(level, source, text, Date.now(), summary);
     if (level === "error") this.urgent();
     this.schedule();
     return n.id;
@@ -715,7 +715,7 @@ export class Chat {
           if (this.onceRun.get(key) === this.runSeq) return;
           this.onceRun.set(key, this.runSeq);
         }
-        this.notice(ev.level, ev.text, ev.source);
+        this.notice(ev.level, ev.text, ev.source, ev.summary);
         return;
       }
       case "ask":

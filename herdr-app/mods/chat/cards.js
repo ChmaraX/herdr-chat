@@ -408,12 +408,18 @@ function activity(c) {
     .when(a.since != null, (e) => e.child(div().flex_none().text_color(t.dim).child(`· ${secsSince(a.since, c)}s`)));
 }
 
+// A notice with a summary (the MCP startup one) folds to it when settings.json says `"mcpNotice": "collapsed"`.
 function notice(it, c) {
   const t = c.t;
   const color = it.level === "error" ? t.ansi1 : it.level === "warning" ? t.blocked : t.dim;
-  return h_flex().gap(8).items_start().text_size(12)
+  const foldable = Boolean(it.summary) && c.mcpNotice === "collapsed";
+  const open = !foldable || c.expanded.has(`notice:${it.id}`);
+  return h_flex().id(`notice-${it.id}`).gap(8).items_start().text_size(12)
+    .when(foldable, (e) => e.cursor_pointer().on_click((_e, cx) => c.toggle(`notice:${it.id}`, cx)))
     .child(div().pt(2).child(icon(it.source === "plan" ? "list-checks" : it.level === "info" ? "info" : "alert", 12).text_color(color)))
-    .child(div().flex_1().min_w(0).text_color(t.muted).child(it.spans?.length ? spansOrText(it, c, t.muted) : it.text ?? ""));
+    .child(div().flex_1().min_w(0).text_color(t.muted).child(!open ? it.summary : it.spans?.length ? spansOrText(it, c, t.muted) : it.text ?? ""))
+    .when(foldable, (e) => e.child(h_flex().flex_none().pt(1).gap(4).items_center().text_size(11.5).text_color(t.dim)
+      .child(open ? "Fold" : "Show all").child(icon(open ? "chevron-up" : "chevron-down", 11))));
 }
 
 function spansOrText(it, c, base) {

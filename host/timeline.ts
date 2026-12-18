@@ -57,7 +57,7 @@ export type ToolItem = Nested & {
   status: "pending" | "running" | "done" | "error" | "declined"; args: string; output: string; outputTruncated: boolean;
   durationMs?: number; imageFiles?: ImageFile[]; outputLines?: Span[][]; detail: ToolDetail;
 };
-export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan"; text: string; spans?: Span[] };
+export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "mcp"; text: string; spans?: Span[]; summary?: string };
 export type CustomItem = Nested & { id: string; kind: "custom"; ts: number; customType: string; text: string };
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 /** A list of steps: the agent's plan (chat state, shown above the composer), or a subagent's card. */
@@ -245,11 +245,11 @@ export class Timeline {
     return true;
   }
 
-  addNotice(level: NoticeItem["level"], source: NoticeItem["source"], text: string, ts = Date.now()): NoticeItem {
+  addNotice(level: NoticeItem["level"], source: NoticeItem["source"], text: string, ts = Date.now(), summary?: string): NoticeItem {
     const spans = toSpans(text);
     const plain = spans.map((s) => s.text).join("");
     const styled = spans.some((s) => Object.keys(s).length > 1);
-    return this.add({ id: newId("n"), kind: "notice", ts, level, source, text: bounded(plain), ...(styled ? { spans } : {}) });
+    return this.add({ id: newId("n"), kind: "notice", ts, level, source, text: bounded(plain), ...(styled ? { spans } : {}), ...(summary ? { summary } : {}) });
   }
 
   updateNotice(id: string, patch: Partial<Pick<NoticeItem, "level" | "text">>): void {

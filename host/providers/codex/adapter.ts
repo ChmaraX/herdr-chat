@@ -586,7 +586,7 @@ export class CodexAdapter implements ProviderAdapter {
     if (this.mcp.timer) clearTimeout(this.mcp.timer);
     this.mcp.timer = null;
     const failed = this.mcp.failed.splice(0);
-    if (failed.length) this.emit({ type: "notice", level: "warning", source: "notify", text: mcpFailureNotice(failed, "codex mcp login <name>") });
+    if (failed.length) this.emit({ type: "notice", level: "warning", source: "mcp", ...mcpFailureNotice(failed, "codex mcp login <name>") });
   }
 
   private noticeOnce(key: string, level: "info" | "warning" | "error", text: string): void {

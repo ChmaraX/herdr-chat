@@ -444,7 +444,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         const failed = (Array.isArray(rec.mcp_servers) ? rec.mcp_servers : [])
           .filter((m: Rec) => (m?.status === "failed" || m?.status === "needs-auth") && typeof m.name === "string" && !this.mcpReported.has(m.name));
         for (const m of failed) this.mcpReported.add(m.name);
-        if (failed.length) this.emit({ type: "notice", level: "warning", source: "notify", text: mcpFailureNotice(failed.map((m: Rec) => ({ name: m.name, auth: m.status === "needs-auth", detail: m.status === "needs-auth" ? "needs OAuth sign-in" : "failed to connect" })), "run /mcp in /tui") });
+        if (failed.length) this.emit({ type: "notice", level: "warning", source: "mcp", ...mcpFailureNotice(failed.map((m: Rec) => ({ name: m.name, auth: m.status === "needs-auth", detail: m.status === "needs-auth" ? "needs OAuth sign-in" : "failed to connect" })), "run /mcp in /tui") });
         return;
       }
       case "task_started":

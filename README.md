@@ -143,7 +143,8 @@ it; every key is optional):
   "codex":  { "tui": ["my-wrapper", "codex"] },
   "updates": { "check": false },
   "cost": false,
-  "limits": false
+  "limits": false,
+  "mcpNotice": "collapsed"
 }
 ```
 
@@ -154,6 +155,9 @@ look for a new release (a release install only); `updates.feed` points it at
 another URL with GitHub's release JSON. `cost: false` hides the cost, both
 next to the context meter and under each answer (the context and tokens
 stay). `limits: false` hides the usage limits under the composer.
+`mcpNotice` sets how the notice for the MCP servers that didn't start shows:
+`"expanded"` (the default) lists each server, `"collapsed"` shows one line
+that opens on a click, `"hidden"` shows nothing.
 
 ## Limitations
 
