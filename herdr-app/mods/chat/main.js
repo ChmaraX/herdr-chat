@@ -32,7 +32,7 @@ import { agents, appHome, closeOverlay, readTextFile, focused, hc, home, nextCom
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { PLATFORM } from "./platform.js";
-import { Speech } from "./speech.js";
+import { Speech, speakButton } from "./speech.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
@@ -2386,7 +2386,10 @@ export default class HerdrChat extends View {
     const hintText = this.flashText?.text ?? (s.dialog ? (s.dialog.method === "permission" ? "Answer above · Esc denies" : "Answer above · Esc cancels") : working
       ? [sendKey && `${sendKey} ${s.capabilities?.steer === false ? "queues" : "steers"}`, followKey && `${followKey} after this run`, "Esc stops"].filter(Boolean).join(" · ")
       : this.composer.focused && !this.composer.value ? [sendKey && `${sendKey} sends`, "Shift+Enter new line", "/ commands", "@ files", this.peekMode && "Esc closes"].filter(Boolean).join(" · ") : null);
-    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, action: (a, cx) => this.action(a, cx) }))
+    // Next to Send: read the last answer aloud, while there is one (or a reading runs).
+    const listen = this.updater.cfg?.speech === true && (this.speech.active || this.store.lastAssistantText())
+      ? speakButton(this.speech, t, keyHint("speak"), (cx) => this.speak(null, cx)) : null;
+    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, listen, action: (a, cx) => this.action(a, cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).

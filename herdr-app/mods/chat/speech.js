@@ -87,12 +87,29 @@ export class Speech {
   }
 }
 
+// The composer's button, next to Send: reads the last answer; while reading, its bars move and a click stops.
+export function speakButton(speech, t, keyHint, onClick) {
+  const st = speech.state;
+  const on = speech.active;
+  const k = keyHint ? ` (${keyHint})` : "";
+  const inner = !on ? icon("volume-2", 15)
+    : st.phase === "preparing" ? spinner(14, t.muted)
+    : equalizer(st.bands, t, { max: 14, w: 2, only: [0, 2, 4, 6] });
+  return h_flex().id("speak-btn").flex_none().w(30).h(30).rounded(10).items_center().justify_center().cursor_pointer()
+    .bg(on ? alpha(t.accent, 0.14) : t.raised).text_color(on ? t.accent : t.muted)
+    .hover((x) => x.text_color(t.foreground).opacity(0.85))
+    .tooltip(on ? `Stop reading${k}` : `Read the last answer aloud${k}`)
+    .on_click((_e, cx) => onClick(cx))
+    .child(inner);
+}
+
 // One bar a band, growing from the middle, its color turning while the voice sounds.
-function equalizer(bands, t) {
+function equalizer(bands, t, { max = BAR_MAX, w = 3, only = null } = {}) {
   const turn = (Date.now() / 1000) * 120;
-  const bars = (bands.length ? bands : [0, 0, 0, 0, 0, 0, 0]).map((v, i) => {
-    const h = Math.max(3, Math.round(v * BAR_MAX));
-    return div().w(3).h(h).rounded(2).bg(v < 0.08 ? alpha(t.muted, 0.6) : hue(turn + i * 24));
+  const all = bands.length ? bands : [0, 0, 0, 0, 0, 0, 0];
+  const bars = (only ? only.map((i) => all[i] ?? 0) : all).map((v, i) => {
+    const h = Math.max(3, Math.round(v * max));
+    return div().w(w).h(h).rounded(2).bg(v < 0.08 ? alpha(t.muted, 0.6) : hue(turn + i * 24));
   });
-  return h_flex().h(BAR_MAX).gap(2).items_center().children(bars);
+  return h_flex().h(max).gap(2).items_center().children(bars);
 }
