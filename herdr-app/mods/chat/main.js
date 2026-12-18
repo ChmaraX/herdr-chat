@@ -1356,6 +1356,15 @@ export default class HerdrChat extends View {
     return this.updater.cfg?.showLimits === true;
   }
 
+  // How the MCP startup notice shows (`"mcpNotice"` in settings.json): "expanded", "collapsed" or "hidden".
+  mcpNotice() {
+    return this.updater.cfg?.mcpNotice ?? "expanded";
+  }
+
+  rowsNow() {
+    return buildRows(this.store.items, this.store.state, { hideMcp: this.mcpNotice() === "hidden" });
+  }
+
   thinkingLevels() {
     return this.caps()?.thinkingLevels ?? [];
   }
@@ -1532,7 +1541,7 @@ export default class HerdrChat extends View {
 
   toggle(id, cx) {
     if (id.startsWith("g-")) {
-      const r = buildRows(this.store.items, this.store.state).find((x) => x.id === id);
+      const r = this.rowsNow().find((x) => x.id === id);
       const now = this.groups.get(id) ?? (r ? defaultOpen(r) : false);
       this.groups.set(id, !now);
       this.animateGroup(id, now ? "close" : "open", cx);
@@ -2142,7 +2151,7 @@ export default class HerdrChat extends View {
     const me = this.myPane();
     const m = this.composer.menu;
     // Built here too, not taken from the last render: a window that isn't drawn (locked screen) doesn't render.
-    const rows = buildRows(this.store.items, s);
+    const rows = this.rowsNow();
     const group = (r) => {
       const open = this.groups.get(r.id) ?? defaultOpen(r);
       return { items: r.items.map((x) => x.id), open, cards: groupCards(r, open, rows.children).map((x) => x.id) };
@@ -2166,7 +2175,7 @@ export default class HerdrChat extends View {
         ...(it.kind === "user" ? { text: it.text.slice(0, 200), source: it.source, from: it.from ?? null, skills: skillsOf(it).map((s) => s.name) } : {}),
         ...(it.kind === "tool" ? { name: it.name, title: it.title, images: it.images ?? [] } : {}),
         ...(it.kind === "assistant" ? { len: it.text.length, stopReason: it.stopReason ?? null } : {}),
-        ...(it.kind === "notice" ? { level: it.level, text: (it.text ?? "").slice(0, 200), source: it.source ?? null } : {}) })),
+        ...(it.kind === "notice" ? { level: it.level, text: (it.text ?? "").slice(0, 200), source: it.source ?? null, summary: it.summary ?? null } : {}) })),
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()],
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
@@ -2311,7 +2320,7 @@ export default class HerdrChat extends View {
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
-      modelName: (m) => this.modelName(m), showCost: this.costShown(),
+      modelName: (m) => this.modelName(m), showCost: this.costShown(), mcpNotice: this.mcpNotice(),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
     };
   }
@@ -2350,7 +2359,7 @@ export default class HerdrChat extends View {
     this.renders = (this.renders ?? 0) + 1;
     const t = theme();
     const s = this.store.state;
-    const rows = (this.rows = space(buildRows(this.store.items, s)));
+    const rows = (this.rows = space(this.rowsNow()));
     this.children = rows.children;
     const c = this.ctx(t);
     const empty = this.isEmpty();

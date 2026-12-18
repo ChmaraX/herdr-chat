@@ -301,6 +301,7 @@ test("codex: MCP servers that fail at startup make one notice, once, after the s
     assert.equal(mcpNotices().length, 1, "one notice, not one per server");
     const n = mcpNotices()[0];
     assert.equal(n.level, "warning");
+    assert.deepEqual([n.source, n.summary], ["mcp", "3 MCP servers didn't start (OAuth sign-in needed: codex mcp login <name>)"]);
     assert.equal(n.text, [
       "3 MCP servers didn't start: alpha_mcp, delta_mcp, beta (OAuth sign-in needed: codex mcp login <name>)",
       "alpha_mcp: The alpha_mcp MCP server requires OAuth reauthentication. Run `codex mcp login alpha_mcp`.",

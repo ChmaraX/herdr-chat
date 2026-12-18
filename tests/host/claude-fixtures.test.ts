@@ -30,6 +30,7 @@ test("claude fixture main.jsonl (no session-state events): text, a bash ask, Wri
     const mcp = items.filter((i) => i.kind === "notice");
     assert.equal(mcp.length, 1);
     assert.match(mcp[0].text, /^8 MCP servers didn't start: plugin:plugin-b:server-a, .* \(6 need OAuth sign-in: run \/mcp in \/tui\)\nplugin:plugin-b:server-a: needs OAuth sign-in\n/);
+    assert.deepEqual([mcp[0].source, mcp[0].summary], ["mcp", "8 MCP servers didn't start (6 need OAuth sign-in: run /mcp in /tui)"]);
     items = items.filter((i) => i.kind !== "notice");
     assert.deepEqual(items.map((i) => [i.kind, i.text]), [["user", "Reply with exactly the word: hello"], ["assistant", "hello"]]);
     assert.equal(items[1].model, "claude-haiku-5-5");

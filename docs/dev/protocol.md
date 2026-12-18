@@ -233,8 +233,9 @@ type Item =
                                   //     by the file's extension (same bounds as `output`)
       detail: ToolDetail }
   | { id; kind: "notice"; ts; level: "info" | "warning" | "error";
-      source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan";
-      text: string; spans?: Span[] }
+      source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "mcp";
+      text: string; spans?: Span[];
+      summary?: string }                // "mcp" (the MCP servers that didn't start): the one line shown folded
   | { id; kind: "custom"; ts; customType: string; text: string };   // display:true custom messages
 
 // v2: assistant text split into render blocks by the host (fences in the order they appear).
