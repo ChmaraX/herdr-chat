@@ -1728,11 +1728,11 @@ export class Chat {
     if (this.state.phase === "error") throw new Error(this.state.error ?? `${this.agent} failed to start`);
   }
 
-  /** The answer `id`'s text, or the last answer's (not a sub-agent's) when `id` is null. */
-  answerText(id: string | null): string {
+  /** Answer `id`, or the last answer with text (not a sub-agent's) when `id` is null. */
+  answer(id: string | null): { id: string; text: string } {
     const it = id ? this.timeline.get(id) : [...this.timeline.items].reverse().find((i) => i.kind === "assistant" && !i.parent && i.text.trim());
     if (!it || it.kind !== "assistant" || !it.text.trim()) throw new Error(id ? "That answer has no text to read" : "No answer to read yet");
-    return it.text;
+    return { id: it.id, text: it.text };
   }
 
   async shutdown(): Promise<void> {
@@ -1829,9 +1829,12 @@ export class Chat {
       case "dictation_cancel":
         this.opts.dictation?.cancel();
         return {};
-      case "speak":
+      case "speak": {
         if (!this.opts.speech) throw new Error("Reading aloud isn't available in this chat");
-        return this.opts.speech.speak(this.answerText(a.id == null ? null : String(a.id)));
+        const it = this.answer(a.id == null ? null : String(a.id));
+        this.opts.speech.speak(it.text);
+        return { id: it.id };
+      }
       case "speak_peek":
         return this.opts.speech?.peek() ?? { phase: "idle", bands: [] };
       case "speak_stop":

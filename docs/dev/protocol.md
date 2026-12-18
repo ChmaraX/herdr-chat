@@ -801,7 +801,7 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 
 | op | args | result | notes |
 |---|---|---|---|
-| `speak` | `{id?}` | `{}` | reads answer `id` aloud (an `assistant` item), else the last answer with text that isn't a sub-agent's; answered at once, `speak_peek` follows it. One reading per chat: a new one ends the last. An error: reading aloud is off (no `speech` in settings.json), or no answer to read |
+| `speak` | `{id?}` | `{id}` | reads answer `id` aloud (an `assistant` item), else the last answer with text that isn't a sub-agent's; answered at once with the answer's id, `speak_peek` follows it. One reading per chat: a new one ends the last. An error: reading aloud is off (no `speech` in settings.json), or no answer to read |
 | `speak_peek` | | `{phase, bands, error?}` | `phase`: `preparing` (the rewrite, the first clip), `speaking`, `error` (with `error`, for 6 s) or `idle` (none, or it ended). `bands`: while a clip plays, the loudness of 7 bands (180 Hz to 3.8 kHz) in the 40 ms playing now, 0 to 1, each band scaled to its loudest moment in the clip (32 dB range); zeros between clips |
 | `speak_stop` | | `{}` | ends the reading: the rewrite, the synthesis and the player are killed and the clips removed |
 
