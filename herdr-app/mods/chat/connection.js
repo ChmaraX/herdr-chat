@@ -36,7 +36,7 @@ export async function readConfig() {
   };
   // `"cost": false` hides the cost (the footer's and each run's), `"limits": false` the usage limits chip,
   // `"dictation": {"model": …}` turns on the held Space (README "Configuration"; the host reads the rest).
-  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, showLimits: mine.limits !== false, dictation: Boolean(mine.dictation?.model), agent };
+  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, showLimits: mine.limits !== false, dictation: Boolean(mine.dictation?.model), speech: Boolean(mine.speech && typeof mine.speech === "object"), agent };
 }
 
 export async function readRegistry(chat) {

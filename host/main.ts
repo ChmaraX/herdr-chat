@@ -20,6 +20,7 @@ import type { Args } from "./args.ts";
 import { appHomeOf, labelSelf, newChatId, planSubagent } from "./subagent.ts";
 import { readChatConfig } from "./settings.ts";
 import { Dictation } from "./dictation.ts";
+import { Speech } from "./speech.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
 
@@ -127,7 +128,9 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   let registryCheck: NodeJS.Timeout | undefined;
   const attachments = new Attachments(join(stateDir, "attachments", chatId));
   const appHome = resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir()));
-  const dictation = new Dictation(readChatConfig(appHome).dictation, join(stateDir, "dictation", chatId));
+  const chatConfig = readChatConfig(appHome);
+  const dictation = new Dictation(chatConfig.dictation, join(stateDir, "dictation", chatId));
+  const speech = new Speech(chatConfig.speech, join(stateDir, "speech", chatId));
   const term = new Terminal(process.stdout, process.stdin, herdrApp(provider));
   const chat = new Chat({
     chat: chatId, cwd, session, adapter, terminal: terminalId, log,
@@ -135,6 +138,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     imageDir: join(stateDir, "images", chatId),
     attachments,
     dictation,
+    speech,
     stateDir,
     hcCommand: process.env.HERDR_CHAT_HC || "hc",
     ...(Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) > 0 ? { handoffPollMs: Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) } : {}),
@@ -173,6 +177,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
         hc: process.env.HERDR_CHAT_HC || "hc", log, onGone: () => {
           attachments.clear();
           dictation.close();
+          speech.close();
           void exit(0);
         } })
     : null;
@@ -182,6 +187,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     log("shutting down");
     watch?.stop();
     dictation.close();
+    speech.close();
     clearInterval(registryCheck);
     try {
       await chat.stopAgent();
@@ -200,6 +206,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   process.on("exit", () => {
     chat.killAgent();
     dictation.close();
+    speech.close();
     release();
   });
   process.on("uncaughtException", (e) => {

@@ -147,7 +147,8 @@ it; every key is optional):
   "updates": { "check": false },
   "cost": false,
   "limits": false,
-  "dictation": { "model": "~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin", "language": "auto", "live": true }
+  "dictation": { "model": "~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin", "language": "auto", "live": true },
+  "speech": { "voice": "Thomas" }
 }
 ```
 
@@ -171,6 +172,18 @@ speak, with a caret as tall as your voice is loud: whisper.cpp's `whisper-server
 twice a second, and gives the final text faster. It starts with the first
 dictation and ends after 2 minutes unused. A short press still types a space. On macOS, the first recording
 asks for microphone access for Herdr Core. Not on Windows yet.
+
+`speech` turns on reading an answer aloud: ⇧⌘V reads the last answer (again:
+stop), and the speaker under an answer reads that one. A small model first
+rewrites the answer for the ear (`claude -p`, `model` `haiku` by default, with
+your Claude Code login): spoken sentences, nothing left out, code and tables
+told rather than read. `rewrite: false` reads the answer as it is, without its
+markdown. It speaks with macOS's `say` (`voice` and `rate` are its `-v` and
+`-r`; `say -v '?'` lists the voices, and the Enhanced and Premium ones in
+System Settings › Accessibility › Spoken Content sound much better) and plays
+with `afplay` (`say`, `player` and `claude` name the programs). While it
+reads, a pill over the composer shows an equalizer moving with the voice; a
+click on it stops. macOS only for now.
 
 ## Limitations
 

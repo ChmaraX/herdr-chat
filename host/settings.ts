@@ -19,15 +19,22 @@
 //       "language": "auto",                      whisper's -l
 //       "rec": "rec", "whisper": "whisper-cli",  the two programs, from PATH by default
 //       "live": true, "server": "whisper-server" the text while speaking, through whisper.cpp's server
+//     },
+//     "speech": {                                read an answer aloud (speech.ts); on when present
+//       "voice": "Thomas", "rate": 190,          say's -v and -r (the system's voice and rate by default)
+//       "rewrite": true, "model": "haiku",       rewritten for the ear by claude -p first (false: read as it is)
+//       "say": "say", "player": "afplay",        the two programs, from PATH by default
+//       "claude": "claude"                       the rewrite's claude (install's by default)
 //     }
 //   }
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DictationSettings } from "./dictation.ts";
+import type { SpeechSettings } from "./speech.ts";
 
 export type AgentSettings = { command: string | null; args: string[]; env: Record<string, string>; tui: string[] | null };
-export type ChatConfig = { host: string | null; node: string | null; hc: string | null; dictation: DictationSettings | null; agent(id: string): AgentSettings };
+export type ChatConfig = { host: string | null; node: string | null; hc: string | null; dictation: DictationSettings | null; speech: SpeechSettings | null; agent(id: string): AgentSettings };
 
 type Rec = Record<string, any>;
 
@@ -59,10 +66,21 @@ export function dictationSettings(mine: Rec, home = homedir()): DictationSetting
     server: d.live === true ? expandHome(str(d.server) ?? "whisper-server", home) : null };
 }
 
+/** Pure: the person's "speech", or null when it's off (absent). `claude`: install's, when the person names none. */
+export function speechSettings(mine: Rec, claude: string | null, home = homedir()): SpeechSettings | null {
+  const d: Rec | null = mine.speech && typeof mine.speech === "object" ? mine.speech : null;
+  if (!d) return null;
+  const rate = Number(d.rate);
+  return { voice: str(d.voice), rate: rate > 0 ? Math.round(rate) : null, rewrite: d.rewrite !== false, model: str(d.model) ?? "haiku",
+    say: expandHome(str(d.say) ?? "say", home), player: expandHome(str(d.player) ?? "afplay", home),
+    claude: expandHome(str(d.claude) ?? str(mine.claude?.command) ?? claude ?? "claude", home) };
+}
+
 /** Pure: the two files merged. */
 export function chatConfig(install: Rec, mine: Rec): ChatConfig {
   return {
     host: str(install.host), node: str(install.node), hc: str(install.hc), dictation: dictationSettings(mine),
+    speech: speechSettings(mine, str(install.claude)),
     agent(id) {
       const a: Rec = mine[id] && typeof mine[id] === "object" ? mine[id] : {};
       return { command: str(a.command) ?? str(install[id]), args: list(a.args) ?? [], env: { ...strings(mine.env), ...strings(a.env) }, tui: list(a.tui) };

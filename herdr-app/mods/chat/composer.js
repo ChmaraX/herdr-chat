@@ -16,7 +16,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { alpha, baseName, fileChip, icon, spinner, thumbnail } from "./util.js";
+import { alpha, baseName, fileChip, hue, icon, spinner, thumbnail } from "./util.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
 import { PLATFORM } from "./platform.js";
@@ -363,15 +363,6 @@ function liveTokenEl(tok, st, t) {
     ? div().max_w(Math.max(40, tok.available_width - 12)).overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_color(alpha(t.foreground, 0.45)).child(st.partial)
     : null;
   return h_flex().h(lh).items_center().gap(1).when(st.lead, (e) => e.pl(4)).children([text, caret].filter(Boolean));
-}
-
-// A bright color at `deg` around the color wheel, as #rrggbb.
-function hue(deg) {
-  const f = (n) => {
-    const k = (n + deg / 30) % 12;
-    return Math.round(255 * (0.6 - 0.32 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0");
-  };
-  return `#${f(0)}${f(8)}${f(4)}`;
 }
 
 // The pill a skill token draws in the text (cards.js draws the same in a sent message).

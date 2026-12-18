@@ -25,6 +25,7 @@ import type { SessionList } from "./sessions.ts";
 import { loadImages } from "./clipboard.ts";
 import type { Attachments } from "./attachments.ts";
 import type { Dictation } from "./dictation.ts";
+import type { Speech } from "./speech.ts";
 import type { ImageFile } from "./imagesize.ts";
 import { Renderer, diffLines, warmRender } from "./render.ts";
 import { presentTool, prettyArgs } from "./tools.ts";
@@ -140,6 +141,8 @@ export type ChatOptions = {
   attachments: Attachments;
   /** The composer's dictation (dictation_start/peek/stop/cancel); absent: the requests fail as when it's off. */
   dictation?: Dictation | null;
+  /** Reading an answer aloud (speak/speak_peek/speak_stop); absent: speak fails as when it's off. */
+  speech?: Speech | null;
   /** The state dir: other chats' registries (take_over) and the hand-off file (<stateDir>/handoff/<chat>.json). */
   stateDir?: string | null;
   /** The `hc` binary that watches the hand-off's terminal. */
@@ -1725,8 +1728,16 @@ export class Chat {
     if (this.state.phase === "error") throw new Error(this.state.error ?? `${this.agent} failed to start`);
   }
 
+  /** The answer `id`'s text, or the last answer's (not a sub-agent's) when `id` is null. */
+  answerText(id: string | null): string {
+    const it = id ? this.timeline.get(id) : [...this.timeline.items].reverse().find((i) => i.kind === "assistant" && !i.parent && i.text.trim());
+    if (!it || it.kind !== "assistant" || !it.text.trim()) throw new Error(id ? "That answer has no text to read" : "No answer to read yet");
+    return it.text;
+  }
+
   async shutdown(): Promise<void> {
     this.opts.dictation?.close();
+    this.opts.speech?.close();
     this.stopHandoffWatch();
     for (const s of this.sinks) s.bye("shutdown");
     await this.stopAgent();
@@ -1817,6 +1828,14 @@ export class Chat {
         return this.opts.dictation?.peek() ?? { text: "", level: 0 };
       case "dictation_cancel":
         this.opts.dictation?.cancel();
+        return {};
+      case "speak":
+        if (!this.opts.speech) throw new Error("Reading aloud isn't available in this chat");
+        return this.opts.speech.speak(this.answerText(a.id == null ? null : String(a.id)));
+      case "speak_peek":
+        return this.opts.speech?.peek() ?? { phase: "idle", bands: [] };
+      case "speak_stop":
+        this.opts.speech?.stop();
         return {};
       case "detach_image":
         return this.detachImage(String(a.path ?? ""));

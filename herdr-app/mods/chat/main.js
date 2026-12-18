@@ -32,6 +32,7 @@ import { agents, appHome, closeOverlay, readTextFile, focused, hc, home, nextCom
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { PLATFORM } from "./platform.js";
+import { Speech } from "./speech.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
@@ -144,6 +145,7 @@ export default class HerdrChat extends View {
       skills: () => this.commandList().filter((c) => c.source === "skill").map((c) => ({ command: c.name, name: c.name.replace(/^skill:/, "") })),
       dictation: { req: (op, opts) => this.req(op, {}, null, opts), enabled: () => this.updater.cfg?.dictation === true && !PLATFORM.win },
     });
+    this.speech = new Speech({ req: (op, args) => this.req(op, args ?? {}, null) });
     this.conn = new Connection({
       chat: this.chat,
       cwd: this.cwd ?? home(),
@@ -1224,10 +1226,17 @@ export default class HerdrChat extends View {
         this.composer.focus();
         break;
       case "newChat": return this.newChat(cx);
+      case "speak": return this.speak(null, cx);
       default: this.log(`unknown shortcut ${a}`);
     }
     this.debug.mark();
     cx.notify();
+  }
+
+  // Reads answer `id` aloud (null: the last one), or stops the reading.
+  speak(id, cx) {
+    if (!this.speech.active && this.updater.cfg?.speech !== true) return this.flash('Reading aloud is off: add "speech" to herdr-chat\'s settings.json', cx);
+    this.speech.toggle(id, cx);
   }
 
   hasThinking() {
@@ -2055,6 +2064,7 @@ export default class HerdrChat extends View {
   close() {
     if (this.viewer || this.termbar) return;
     this.composer?.dictation.cancel();
+    this.speech?.stop();
     owners.delete(this.uid);
     // A sub-agent's host is its parent's: closing its peek or its tab leaves it running.
     if (this.sub || this.conn.hostTerminal()?.parent) {
@@ -2174,6 +2184,7 @@ export default class HerdrChat extends View {
       expanded: [...this.expanded], full: [...this.full.keys()],
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
       composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), chipsDrawn: this.composer.drawn, focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null, dictation: this.composer.dictation.state?.phase ?? null },
+      speech: this.speech.state ? { phase: this.speech.state.phase, id: this.speech.state.id ?? null, message: this.speech.state.message ?? null } : null,
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,
@@ -2315,6 +2326,7 @@ export default class HerdrChat extends View {
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
       modelName: (m) => this.modelName(m), showCost: this.costShown(),
+      speech: this.updater.cfg?.speech === true, speaking: this.speech.active ? this.speech.state.id : undefined, speak: (id, cx) => this.speak(id, cx),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
     };
   }
@@ -2408,6 +2420,13 @@ export default class HerdrChat extends View {
       onNearTop: () => this.wantOlder(),
       thumb: alpha(t.muted, 0.35),
     });
+    // Over the gap above the composer: the reading's pill, and ↓ Latest when scrolled up.
+    const speaking = this.speech.pill(t, keyHint("speak"));
+    const latest = this.timeline.sticky ? null : h_flex().id("latest").h(26).px(11).gap(6).items_center()
+      .rounded(13).bg(t.popover).border_1().border_color(t.input).text_size(12).text_color(t.foreground).cursor_pointer().shadow_md()
+      .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.control("latest", cx))
+      .child(icon("arrow-down", 12)).child("Latest");
+    const pills = speaking || latest ? [h_flex().gap(8).items_center().children([speaking, latest].filter(Boolean))] : [];
     return this.hud(root
       // min_h: a dialog card taller than the chat gives way first (its list scrolls), and the chat keeps
       // a few lines to read (#52).
@@ -2420,11 +2439,7 @@ export default class HerdrChat extends View {
       // It shrinks to the chat's height when a dialog card is taller than that (many questions, long
       // options): the card's list scrolls (dialogs.js), and its Submit and the composer stay on screen.
       .child(div().relative().flex_shrink_1().min_h(0).flex().flex_col().pt(20).pb(6).child(this.column(bottom).min_h(0))
-        .when(!this.timeline.sticky, (e) => e.child(div().absolute().top(-14).left(0).right(0).flex().justify_center()
-          .child(h_flex().id("latest").h(26).px(11).gap(6).items_center()
-            .rounded(13).bg(t.popover).border_1().border_color(t.input).text_size(12).text_color(t.foreground).cursor_pointer().shadow_md()
-            .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.control("latest", cx))
-            .child(icon("arrow-down", 12)).child("Latest"))))));
+        .when(pills.length > 0, (e) => e.child(div().absolute().top(-14).left(0).right(0).flex().justify_center().children(pills)))));
   }
 
   // The FPS HUD (debug/fps): on top of the chat, last child of the root.
