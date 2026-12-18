@@ -91,6 +91,7 @@ export class Composer {
     this.menu = null; // {kind: "slash"|"files", query, items, sel, start}
     this.history = null; // {list, i, text}
     this.focused = false;
+    this.box = cx.focus_handle(); // holds the keyboard during a live dictation, so the field draws no caret
     this.dictation = new Dictation(dictation ?? { req: () => Promise.reject(new Error("no host")), enabled: () => false });
     this.ta.on("change", (_e, cx) => {
       const before = this.value;
@@ -101,7 +102,12 @@ export class Composer {
       onChange?.(cx);
     });
     this.ta.on("focus", (_e, cx) => { this.focused = true; cx.notify(); });
-    this.ta.on("blur", (_e, cx) => { this.focused = false; this.dictation.cancel(cx); cx.notify(); });
+    this.ta.on("blur", (_e, cx) => {
+      if (this.dictation.holding) return;
+      this.focused = false;
+      this.dictation.cancel(cx);
+      cx.notify();
+    });
     this.onPasteOther = onPasteOther;
     this.ta.on("paste_other", (_e, cx) => this.onPasteOther?.(cx));
   }
@@ -300,8 +306,9 @@ export class Composer {
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);
     });
-    let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context());
-    for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => c.action(a, cx));
+    let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context()).track_focus(this.box);
+    // While the box holds the keyboard for a dictation, its keys are the dictation's: Escape cancels it.
+    for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => this.dictation.holding ? a === "herdrchat_escape" && this.dictation.cancel(cx) : c.action(a, cx));
     if (PLATFORM.pasteChords.length) wrap = wrap.on_action("herdrchat_paste", (_e, cx) => this.pasteKey(cx));
     // Always both: a card that opens mid-hold changes the context, and the release must still arrive.
     wrap = wrap
@@ -347,10 +354,11 @@ function dictationRow(st, live, t) {
 function liveTokenEl(tok, st, t) {
   if (!st?.live || st.phase === "error") return div();
   const lh = Math.max(16, Math.round(tok.line_height));
-  const max = lh - 4;
+  const max = Math.round(lh * 0.62); // about a capital's height
   const level = st.phase === "listening" ? st.level ?? 0 : 0;
   const color = level < 0.08 ? t.muted : hue((Date.now() / 1000) * 140);
-  const caret = v_flex().h(max).justify_end().child(div().w(7).h(Math.max(2, Math.round(level * max))).rounded(1).bg(color));
+  // Standing on the text's baseline, not the line's bottom.
+  const caret = v_flex().h(lh).justify_end().pb(Math.round(lh * 0.24)).child(div().w(7).h(Math.max(2, Math.round(level * max))).rounded(1).bg(color));
   const text = st.partial
     ? div().max_w(Math.max(40, tok.available_width - 12)).overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_color(alpha(t.foreground, 0.45)).child(st.partial)
     : null;

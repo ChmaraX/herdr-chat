@@ -27,6 +27,7 @@ export class Dictation {
     this.released = 0; // the release waiting to be sure it's the person's
     this.presses = 0;
     this.live = false; // the last start was live: its rows aren't shown
+    this.holding = false; // the composer's box has the keyboard, not its field
   }
 
   get busy() {
@@ -37,7 +38,7 @@ export class Dictation {
   keyDown(e, composer, canStart, cx) {
     if (e.key !== "space" && this.state?.live && this.busy) {
       if (e.key === "escape") this.cancel(cx);
-      return cx.stop_propagation(); // the selected token would be typed over
+      return cx.stop_propagation();
     }
     if (e.key !== "space" || anyModifier(e.modifiers)) return;
     this.released = 0; // the release just before was a repeat's, not the person's
@@ -90,9 +91,10 @@ export class Dictation {
         st.lead = st.at > 0 && !/\s/.test(composer.ta.value()[st.at - 1]); // the space the final text will get
         composer.ta.set_selected_range({ start: st.at, end: st.at });
         composer.ta.replace_with_token(LIVE_TOKEN);
-        // Selected, the field draws no caret of its own: the token draws one.
-        composer.ta.set_selected_range({ start: st.at, end: st.at + LIVE_TOKEN.text.length });
         st.live = this.live = true;
+        this.holding = true;
+        composer.box.focus(); // the field without the keyboard draws no caret: the token draws one
+
         this.peek(st, cx);
       }
       cx.notify();
@@ -104,6 +106,8 @@ export class Dictation {
       while (this.state === st && st.phase === "listening") {
         try {
           const { text, level } = await this.req("dictation_peek");
+          // Clicked away mid-hold: the release won't come here.
+          if (this.state === st && !st.composer.box.is_focused()) return this.cancel(cx);
           if (this.state === st && st.phase === "listening") {
             st.partial = String(text ?? "");
             st.level = Math.max(Number(level) || 0, (st.level ?? 0) * LEVEL_FALL);
@@ -131,6 +135,7 @@ export class Dictation {
       if (this.state !== st) return;
       this.state = null;
       if (!replaceToken(String(text ?? "").trim(), composer)) insert(String(text ?? "").trim(), st, composer);
+      this.giveBack(composer);
       cx.notify();
     });
   }
@@ -138,16 +143,27 @@ export class Dictation {
   // Ends a dictation without its text: the field lost focus, the composer was cleared or the chat closed.
   cancel(cx) {
     const was = this.busy;
-    if (this.state?.live) replaceToken("", this.state.composer);
+    const st = this.state;
+    if (st?.live) replaceToken("", st.composer);
+    if (st?.composer?.box.is_focused()) this.giveBack(st.composer);
+    this.holding = false;
     this.state = null;
     this.press = 0;
     if (was) this.req("dictation_cancel").catch(() => {});
     cx?.notify();
   }
 
+  // The keyboard back to the field, where the box took it.
+  giveBack(composer) {
+    if (!this.holding) return;
+    this.holding = false;
+    composer.ta.focus();
+  }
+
   fail(st, e, cx) {
     if (this.state !== st) return;
     if (st.live) replaceToken("", st.composer);
+    this.giveBack(st.composer);
     const err = { phase: "error", message: String(e?.message ?? e).replace(/^Error: /, "") };
     this.state = err;
     cx.notify();
