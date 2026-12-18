@@ -31,7 +31,7 @@ export class Speech {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const res = await this.req("speak", id == null ? {} : { id });
+        const res = await this.req("speak", id == null ? {} : { item: id });
         if (res?.id) st.id = res.id;
       } catch (e) {
         return this.fail(st, e, cx);

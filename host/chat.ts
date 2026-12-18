@@ -1831,7 +1831,7 @@ export class Chat {
         return {};
       case "speak": {
         if (!this.opts.speech) throw new Error("Reading aloud isn't available in this chat");
-        const it = this.answer(a.id == null ? null : String(a.id));
+        const it = this.answer(a.item == null ? null : String(a.item));
         this.opts.speech.speak(it.text);
         return { id: it.id };
       }
