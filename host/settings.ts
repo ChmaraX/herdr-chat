@@ -17,7 +17,8 @@
 //     "dictation": {                             hold Space to dictate (dictation.ts); on when `model` is set
 //       "model": "~/models/ggml-base.bin",       a whisper.cpp model
 //       "language": "auto",                      whisper's -l
-//       "rec": "rec", "whisper": "whisper-cli"   the two programs, from PATH by default
+//       "rec": "rec", "whisper": "whisper-cli",  the two programs, from PATH by default
+//       "live": true, "server": "whisper-server" the text while speaking, through whisper.cpp's server
 //     }
 //   }
 import { readFileSync } from "node:fs";
@@ -54,7 +55,8 @@ export function dictationSettings(mine: Rec, home = homedir()): DictationSetting
   const d: Rec = mine.dictation && typeof mine.dictation === "object" ? mine.dictation : {};
   const model = str(d.model);
   if (!model) return null;
-  return { model: expandHome(model, home), language: str(d.language) ?? "auto", rec: expandHome(str(d.rec) ?? "rec", home), whisper: expandHome(str(d.whisper) ?? "whisper-cli", home) };
+  return { model: expandHome(model, home), language: str(d.language) ?? "auto", rec: expandHome(str(d.rec) ?? "rec", home), whisper: expandHome(str(d.whisper) ?? "whisper-cli", home),
+    server: d.live === true ? expandHome(str(d.server) ?? "whisper-server", home) : null };
 }
 
 /** Pure: the two files merged. */

@@ -20,7 +20,7 @@ import { alpha, baseName, fileChip, icon, spinner, thumbnail } from "./util.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
 import { PLATFORM } from "./platform.js";
-import { Dictation } from "./dictation.js";
+import { Dictation, LIVE_TOKEN } from "./dictation.js";
 
 const CONTEXTS = ["HerdrChatMenu", "HerdrChatEmpty", "HerdrChatComposer", "HerdrChatAsk", "HerdrChatQuestions"];
 const CARDS = ["HerdrChatAsk", "HerdrChatQuestions"];
@@ -146,6 +146,10 @@ export class Composer {
   // in the order they stand, and the rest follows. A pill inside the text
   // leaves its name there; the same skill twice runs once.
   message() {
+    return this.withPills().replaceAll(LIVE_TOKEN.text, "");
+  }
+
+  withPills() {
     const text = this.value;
     const pills = this.skillPills();
     if (!pills.length) return text;
@@ -304,7 +308,7 @@ export class Composer {
       .on_key_down((e, cx) => this.dictation.keyDown(e, this, ["HerdrChatEmpty", "HerdrChatComposer"].includes(this.context()), cx))
       .on_key_up((e, cx) => this.dictation.keyUp(e, this, cx));
     wrap = wrap.child(Textarea.new(this.ta).w_full().px(14).pt(12).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
-      .token((tok, _cx) => skillPillEl(tok, t)));
+      .token((tok, _cx) => tok.token.id === LIVE_TOKEN.id ? liveTokenEl(tok, this.dictation.state, t) : skillPillEl(tok, t)));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
     const stop = working && !typed;
@@ -335,6 +339,14 @@ function dictationRow(st, t) {
   if (st.phase === "listening") return row.text_color(t.foreground).child(div().w(8).h(8).rounded(4).bg(t.blocked)).child("Listening… release Space to transcribe");
   if (st.phase === "error") return row.text_color(t.blocked).child(st.message);
   return row.text_color(t.muted).child(spinner(12, t.muted)).child(st.phase === "starting" ? "Starting the microphone…" : "Transcribing…");
+}
+
+// What a live dictation heard so far, fainter than typed text; its last words when it's longer than the line.
+function liveTokenEl(tok, st, t) {
+  const text = st?.live && st.phase !== "error" ? st.partial : "";
+  if (!text) return div();
+  return div().when(st.lead, (e) => e.pl(4)).max_w(Math.max(40, tok.available_width)).overflow_hidden().whitespace_nowrap().text_ellipsis_start()
+    .text_color(alpha(t.foreground, 0.45)).child(text);
 }
 
 // The pill a skill token draws in the text (cards.js draws the same in a sent message).

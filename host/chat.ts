@@ -138,7 +138,7 @@ export type ChatOptions = {
   imageDir?: string | null;
   /** The composer's pasted and dropped images (<stateDir>/attachments/<chat>). The folder outlives this host: main.ts removes it once the chat's pane is gone. */
   attachments: Attachments;
-  /** The composer's dictation (dictation_start/stop/cancel); absent: the requests fail as when it's off. */
+  /** The composer's dictation (dictation_start/peek/stop/cancel); absent: the requests fail as when it's off. */
   dictation?: Dictation | null;
   /** The state dir: other chats' registries (take_over) and the hand-off file (<stateDir>/handoff/<chat>.json). */
   stateDir?: string | null;
@@ -1726,7 +1726,7 @@ export class Chat {
   }
 
   async shutdown(): Promise<void> {
-    this.opts.dictation?.cancel();
+    this.opts.dictation?.close();
     this.stopHandoffWatch();
     for (const s of this.sinks) s.bye("shutdown");
     await this.stopAgent();
@@ -1809,11 +1809,12 @@ export class Chat {
         return this.opts.attachments.fromFile(String(a.path ?? ""));
       case "dictation_start":
         if (!this.opts.dictation) throw new Error("Dictation isn't available in this chat");
-        await this.opts.dictation.start();
-        return {};
+        return this.opts.dictation.start();
       case "dictation_stop":
         if (!this.opts.dictation) throw new Error("Dictation isn't available in this chat");
         return this.opts.dictation.stop();
+      case "dictation_peek":
+        return this.opts.dictation?.peek() ?? { text: "" };
       case "dictation_cancel":
         this.opts.dictation?.cancel();
         return {};

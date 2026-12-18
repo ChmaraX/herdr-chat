@@ -1,12 +1,15 @@
 // Dictation (protocol.md "Dictation"): the composer's held Space records the
 // microphone with sox's `rec` and transcribes it with whisper.cpp's
 // `whisper-cli`, both on this computer. One recording at a time per chat.
+// With `live`, a `whisper-server` transcribes the recording so far while it
+// runs (`peek`), and the final text too.
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { IS_WIN } from "./platform.ts";
 
-export type DictationSettings = { model: string; language: string; rec: string; whisper: string };
+export type DictationSettings = { model: string; language: string; rec: string; whisper: string; server: string | null };
 
 /** A recording longer than this stops by itself (a lost key-up, a mod reloaded mid-hold). */
 export const MAX_RECORD_SECONDS = 120;
@@ -14,13 +17,20 @@ const TRANSCRIBE_TIMEOUT_MS = 60_000;
 const STOP_GRACE_MS = 3_000;
 /** A WAV header and nothing else: no sound was recorded. */
 const EMPTY_WAV_BYTES = 44;
+const PARTIAL_EVERY_MS = 400;
+/** whisper makes text up on a clip this short. */
+const PARTIAL_MIN_BYTES = EMPTY_WAV_BYTES + 32_000;
+const SERVER_READY_MS = 30_000;
+/** The server holds the model in memory: it ends once dictation is unused this long. */
+const SERVER_IDLE_MS = 120_000;
 
-type Recording = { proc: ChildProcess; dir: string; wav: string; exited: Promise<void>; stderr: string[] };
+type Recording = { proc: ChildProcess; dir: string; wav: string; exited: Promise<void>; stderr: string[]; partial: string; timer?: NodeJS.Timeout };
 
 export class Dictation {
   private settings: DictationSettings | null;
   private dir: string;
   private current: Recording | null = null;
+  private server: WhisperServer | null = null;
 
   /** `dir`: where recordings are kept until transcribed (the chat's state dir). */
   constructor(settings: DictationSettings | null, dir: string) {
@@ -28,8 +38,8 @@ export class Dictation {
     this.dir = dir;
   }
 
-  /** Resolves once `rec` runs. Throws with a user-facing message. */
-  async start(): Promise<void> {
+  /** Resolves once `rec` runs; `live`: `peek` follows the speech. Throws with a user-facing message. */
+  async start(): Promise<{ live?: true }> {
     const s = this.settings;
     if (!s) throw new Error('Dictation is off: set "dictation" in herdr-chat\'s settings.json');
     if (IS_WIN) throw new Error("Dictation isn't supported on Windows yet");
@@ -41,7 +51,7 @@ export class Dictation {
     const stderr: string[] = [];
     proc.stderr?.on("data", (b: Buffer) => stderr.push(b.toString("utf8")));
     const exited = new Promise<void>((resolve) => proc.once("close", () => resolve()));
-    const rec: Recording = { proc, dir, wav, exited, stderr };
+    const rec: Recording = { proc, dir, wav, exited, stderr, partial: "" };
     this.current = rec;
     try {
       await new Promise<void>((resolve, reject) => {
@@ -53,6 +63,35 @@ export class Dictation {
       this.drop(rec);
       throw e;
     }
+    if (!s.server) return {};
+    this.server ??= new WhisperServer(s);
+    this.server.touch();
+    this.follow(rec, this.server);
+    return { live: true };
+  }
+
+  /** The text of the recording so far (live only), "" until there is some. */
+  peek(): { text: string } {
+    return { text: this.current?.partial ?? "" };
+  }
+
+  /** One partial at a time, each on the recording so far, until the recording ends. */
+  private follow(rec: Recording, server: WhisperServer): void {
+    let heard = 0;
+    const tick = async () => {
+      const n = size(rec.wav);
+      if (n >= PARTIAL_MIN_BYTES && n > heard) {
+        heard = n;
+        try {
+          const text = clean(await server.transcribe(sofar(rec.wav)));
+          if (this.current === rec) rec.partial = text;
+        } catch {
+          // The final transcription says what's wrong.
+        }
+      }
+      if (this.current === rec) rec.timer = setTimeout(tick, PARTIAL_EVERY_MS);
+    };
+    rec.timer = setTimeout(tick, PARTIAL_EVERY_MS);
   }
 
   /** Stops the recording and answers its text ("" when nothing was said). */
@@ -64,7 +103,9 @@ export class Dictation {
     try {
       await ended(rec);
       if (size(rec.wav) <= EMPTY_WAV_BYTES) throw new Error(`Dictation: nothing was recorded${lastLine(rec.stderr.join("")) ? ` (${lastLine(rec.stderr.join(""))})` : ""}`);
-      const out = await transcribe(s, rec.wav);
+      const server = this.server?.ready ? this.server : null;
+      const out = server ? await server.transcribe(readFileSync(rec.wav)).catch(() => transcribe(s, rec.wav)) : await transcribe(s, rec.wav);
+      server?.touch();
       return { text: clean(out) };
     } finally {
       rmSync(rec.dir, { recursive: true, force: true });
@@ -78,7 +119,15 @@ export class Dictation {
     if (rec) this.drop(rec);
   }
 
+  /** Ends any recording and the server: the chat closes. */
+  close(): void {
+    this.cancel();
+    this.server?.close();
+    this.server = null;
+  }
+
   private drop(rec: Recording): void {
+    clearTimeout(rec.timer);
     if (rec.proc.pid !== undefined && rec.proc.exitCode === null && rec.proc.signalCode === null) rec.proc.kill("SIGTERM");
     rmSync(rec.dir, { recursive: true, force: true });
     if (this.current === rec) this.current = null;
@@ -87,6 +136,7 @@ export class Dictation {
 
 /** SIGINT lets sox write the WAV header; SIGTERM if it hasn't exited after a grace. */
 async function ended(rec: Recording): Promise<void> {
+  clearTimeout(rec.timer);
   if (rec.proc.exitCode !== null || rec.proc.signalCode !== null) return rec.exited;
   rec.proc.kill("SIGINT");
   const late = setTimeout(() => rec.proc.kill("SIGTERM"), STOP_GRACE_MS);
@@ -105,6 +155,80 @@ function transcribe(s: DictationSettings, wav: string): Promise<string> {
       reject(new Error(`Dictation: ${lastLine(stderr) || e.message}`));
     });
   });
+}
+
+/** whisper.cpp's server, started on the first live dictation, its model loaded once for all that follow. */
+class WhisperServer {
+  ready = false;
+  private proc?: ChildProcess;
+  private url: Promise<string>;
+  private idle?: NodeJS.Timeout;
+  private language: string;
+
+  constructor(s: DictationSettings) {
+    this.language = s.language;
+    this.url = freePort().then((port) => {
+      const proc = this.proc = spawn(s.server!, ["-m", s.model, "-l", s.language, "--host", "127.0.0.1", "--port", String(port)], { stdio: "ignore" });
+      proc.once("error", () => this.close());
+      proc.once("close", () => (this.ready = false));
+      return waitReady(`http://127.0.0.1:${port}`, proc).then((url) => ((this.ready = true), url));
+    });
+    this.url.catch(() => this.close());
+  }
+
+  touch(): void {
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.close(), SERVER_IDLE_MS);
+    this.idle.unref();
+  }
+
+  async transcribe(wav: Buffer): Promise<string> {
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "in.wav");
+    form.append("response_format", "text");
+    form.append("language", this.language);
+    const res = await fetch(`${await this.url}/inference`, { method: "POST", body: form, signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS) });
+    if (!res.ok) throw new Error(`Dictation: whisper-server answered ${res.status}`);
+    return res.text();
+  }
+
+  close(): void {
+    clearTimeout(this.idle);
+    this.ready = false;
+    if (this.proc && this.proc.exitCode === null && this.proc.signalCode === null) this.proc.kill("SIGTERM");
+  }
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const port = (srv.address() as { port: number }).port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitReady(url: string, proc: ChildProcess): Promise<string> {
+  const end = Date.now() + SERVER_READY_MS;
+  while (Date.now() < end && proc.exitCode === null && proc.signalCode === null) {
+    if (await fetch(url, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)) return url;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error("Dictation: whisper-server didn't start");
+}
+
+/** The WAV `rec` is still writing, its sizes set to what it holds now (sox fills them in at the end). */
+function sofar(wav: string): Buffer {
+  const b = readFileSync(wav);
+  const data = b.length - EMPTY_WAV_BYTES;
+  if (b.toString("ascii", 36, 40) !== "data" || data <= 0) return b;
+  const even = data - (data % 2);
+  const out = b.subarray(0, EMPTY_WAV_BYTES + even);
+  out.writeUInt32LE(36 + even, 4);
+  out.writeUInt32LE(even, 40);
+  return out;
 }
 
 function size(path: string): number {

@@ -149,3 +149,54 @@ test("dictation: off without a model, and a missing program says which", { skip:
     await h3.stop();
   }
 });
+
+test("dictation: live, peek answers the text so far and the server gives the final text", { skip: POSIX_ONLY }, async () => {
+  const t = tools();
+  const f = (name: string) => join(t.dir, name);
+  // A rec that writes as it records, and a whisper-server that answers whisper.out to any clip.
+  writeFileSync(f("rec-live"), `#!/bin/sh
+trap 'exit 0' INT
+trap 'exit 143' TERM
+echo $$ > '${f("rec.pid")}'
+head -c 40000 /dev/zero > "$8"
+while :; do /bin/sleep 0.05; done
+`, { mode: 0o755 });
+  writeFileSync(f("whisper-server"), `#!${process.execPath}
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+require("node:fs").writeFileSync(${JSON.stringify(f("server.args"))}, process.argv.slice(2).join("\\n"));
+require("node:fs").writeFileSync(${JSON.stringify(f("server.pid"))}, String(process.pid));
+require("node:http").createServer((req, res) => {
+  req.resume();
+  req.on("end", () => res.end(req.method === "POST" ? require("node:fs").readFileSync(${JSON.stringify(f("whisper.out"))}) : "ok"));
+}).listen(port, "127.0.0.1");
+`, { mode: 0o755 });
+  const settings = { dictation: { model: f("model.bin"), language: "fr", rec: f("rec-live"), whisper: f("whisper-cli"), live: true, server: f("whisper-server") } };
+  writeFileSync(join(t.appHome, "data", "herdr-chat", "settings.json"), JSON.stringify(settings));
+  const h = await startHost({ name: "dictation-live", hostArgs: ["--app-home", t.appHome] });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    t.say(" Hello so far\n");
+    rmSync(f("rec.pid"), { force: true });
+    assert.deepEqual(await c.req("dictation_start"), { live: true });
+    let peeked = "";
+    const end = Date.now() + 10_000;
+    while (peeked !== "Hello so far" && Date.now() < end) {
+      peeked = ((await c.req("dictation_peek")) as { text: string }).text;
+      await sleep(POLL_MS * 5);
+    }
+    assert.equal(peeked, "Hello so far");
+    const args = readFileSync(f("server.args"), "utf8").split("\n");
+    assert.equal(args[args.indexOf("-l") + 1], "fr");
+    t.say(" Hello, all of it.\n");
+    assert.deepEqual(await c.req("dictation_stop"), { text: "Hello, all of it." });
+    assert.equal(existsSync(f("whisper.args")), false, "the server transcribed, not whisper-cli");
+    assert.deepEqual(await c.req("dictation_peek"), { text: "" }, "nothing once stopped");
+    const server = Number(readFileSync(f("server.pid"), "utf8"));
+    assert.equal(alive(server), true, "the server stays for the next dictation");
+    await h.stop();
+    await until(() => !alive(server));
+  } finally {
+    await h.stop();
+  }
+});

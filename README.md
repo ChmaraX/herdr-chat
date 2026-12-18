@@ -39,8 +39,8 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   none, so they show none. They come with the agent's responses, so a new
   chat shows them after its first answer.
 - **Dictation** - hold Space in the composer, speak, release. Transcribed
-  on this computer with whisper.cpp; off until you turn it on
-  ([Configuration](#configuration)).
+  on this computer with whisper.cpp, live as you speak if you like; off
+  until you turn it on ([Configuration](#configuration)).
 - **Slash commands and skills** - your commands, prompt templates and
   skills, plus the built-ins (`/model`, `/compact`, `/resume`, `/fork`,
   `/tui`…). A skill becomes a pill in your message.
@@ -147,7 +147,7 @@ it; every key is optional):
   "updates": { "check": false },
   "cost": false,
   "limits": false,
-  "dictation": { "model": "~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin", "language": "auto" }
+  "dictation": { "model": "~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin", "language": "auto", "live": true }
 }
 ```
 
@@ -165,7 +165,11 @@ and transcribes on this computer with whisper.cpp's `whisper-cli` (macOS:
 `brew install sox whisper-cpp`), with the [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp)
 `model` names. `language` is whisper's `-l` (`auto` by default, or `en`,
 `fr`…); `rec` and `whisper` name the two programs when they aren't on
-`PATH`. A short press still types a space. On macOS, the first recording
+`PATH`. `live: true` shows the text, fainter, in the composer while you
+speak: whisper.cpp's `whisper-server` (`server` names it when it isn't on
+`PATH`) keeps the model loaded and transcribes the recording so far about
+twice a second, and gives the final text faster. It starts with the first
+dictation and ends after 2 minutes unused. A short press still types a space. On macOS, the first recording
 asks for microphone access for Herdr Core. Not on Windows yet.
 
 ## Limitations

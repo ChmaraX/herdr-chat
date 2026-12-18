@@ -1,6 +1,7 @@
 // Hold Space to dictate (README "Configuration", protocol.md "Dictation"): a
 // Space held past HOLD_MS starts the host's recording, its release ends it and
 // the text goes where Space was pressed. A short press types a space, as before.
+// A live dictation holds a token where the text goes, drawn as what was heard so far.
 //
 // `req(op)` is the chat's request to its host; `enabled()` says whether the
 // person turned dictation on.
@@ -11,6 +12,9 @@ const MIN_RECORD_MS = 300;
 const STOP_TIMEOUT_MS = 70000;
 /** X11 can repeat a held key as release + press pairs: a release is real once no press follows this soon. */
 const RELEASE_SETTLE_MS = 80;
+const PEEK_EVERY_MS = 250;
+/** Where a live dictation's text goes: a zero-width token in the field, drawn by `liveTokenEl`. */
+export const LIVE_TOKEN = { id: "dictation:live", text: "\u200b" };
 
 export class Dictation {
   constructor({ req, enabled }) {
@@ -28,6 +32,7 @@ export class Dictation {
 
   // `canStart`: the composer's text takes a typed space now (no menu or card).
   keyDown(e, composer, canStart, cx) {
+    if (e.key === "enter" && this.state?.live && this.busy) return cx.stop_propagation(); // not the half-heard text
     if (e.key !== "space" || anyModifier(e.modifiers)) return;
     this.released = 0; // the release just before was a repeat's, not the person's
     if (this.busy) return cx.stop_propagation(); // the held key's repeats
@@ -60,12 +65,13 @@ export class Dictation {
       composer.ta.replace("");
     }
     // The field's own value: the composer's copy follows on its change event.
-    const st = { phase: "starting", at, base: composer.ta.value() };
+    const st = { phase: "starting", at, base: composer.ta.value(), composer, partial: "" };
     this.state = st;
     cx.notify();
     cx.spawn(async (cx) => {
+      let live;
       try {
-        await this.req("dictation_start");
+        ({ live } = await this.req("dictation_start"));
       } catch (e) {
         return this.fail(st, e, cx);
       }
@@ -73,7 +79,31 @@ export class Dictation {
       st.phase = "listening";
       st.since = Date.now();
       if (st.released) return this.stop(st, composer, cx);
+      if (live) {
+        st.lead = st.at > 0 && !/\s/.test(composer.ta.value()[st.at - 1]); // the space the final text will get
+        composer.ta.set_selected_range({ start: st.at, end: st.at });
+        composer.ta.replace_with_token(LIVE_TOKEN);
+        st.live = true;
+        this.peek(st, cx);
+      }
       cx.notify();
+    });
+  }
+
+  peek(st, cx) {
+    cx.spawn(async (cx) => {
+      while (this.state === st && st.phase === "listening") {
+        try {
+          const { text } = await this.req("dictation_peek");
+          if (this.state === st && st.phase === "listening" && text !== st.partial) {
+            st.partial = String(text ?? "");
+            cx.notify();
+          }
+        } catch {
+          return;
+        }
+        await cx.sleep(PEEK_EVERY_MS);
+      }
     });
   }
 
@@ -90,7 +120,7 @@ export class Dictation {
       }
       if (this.state !== st) return;
       this.state = null;
-      insert(String(text ?? "").trim(), st, composer);
+      if (!replaceToken(String(text ?? "").trim(), composer)) insert(String(text ?? "").trim(), st, composer);
       cx.notify();
     });
   }
@@ -98,6 +128,7 @@ export class Dictation {
   // Ends a dictation without its text: the field lost focus, the composer was cleared or the chat closed.
   cancel(cx) {
     const was = this.busy;
+    if (this.state?.live) replaceToken("", this.state.composer);
     this.state = null;
     this.press = 0;
     if (was) this.req("dictation_cancel").catch(() => {});
@@ -106,6 +137,7 @@ export class Dictation {
 
   fail(st, e, cx) {
     if (this.state !== st) return;
+    if (st.live) replaceToken("", st.composer);
     const err = { phase: "error", message: String(e?.message ?? e).replace(/^Error: /, "") };
     this.state = err;
     cx.notify();
@@ -132,6 +164,19 @@ function insert(text, st, composer) {
   const trail = at < v.length && !/\s/.test(v[at]) ? " " : "";
   composer.ta.set_selected_range({ start: at, end: at });
   composer.ta.replace(lead + text + trail);
+}
+
+// The live token, if the field still holds it, becomes `text` (or goes, for ""). False: there's none.
+function replaceToken(text, composer) {
+  const span = composer.tokens().find((t) => t.token.id === LIVE_TOKEN.id);
+  if (!span) return false;
+  const v = composer.ta.value();
+  const { start, end } = span.range;
+  const lead = text && start > 0 && !/\s/.test(v[start - 1]) ? " " : "";
+  const trail = text && end < v.length && !/\s/.test(v[end]) ? " " : "";
+  composer.ta.set_selected_range({ start, end });
+  composer.ta.replace(lead + text + trail);
+  return true;
 }
 
 function spacesStart(value, cursor) {

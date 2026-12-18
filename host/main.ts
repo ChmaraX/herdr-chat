@@ -172,7 +172,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     ? new PaneWatch({ chat: chatId, terminal: terminalId, appHome,
         hc: process.env.HERDR_CHAT_HC || "hc", log, onGone: () => {
           attachments.clear();
-          dictation.cancel();
+          dictation.close();
           void exit(0);
         } })
     : null;
@@ -181,7 +181,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     shuttingDown = true;
     log("shutting down");
     watch?.stop();
-    dictation.cancel();
+    dictation.close();
     clearInterval(registryCheck);
     try {
       await chat.stopAgent();
@@ -199,7 +199,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => void exit(0));
   process.on("exit", () => {
     chat.killAgent();
-    dictation.cancel();
+    dictation.close();
     release();
   });
   process.on("uncaughtException", (e) => {

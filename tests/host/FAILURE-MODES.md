@@ -78,6 +78,7 @@ the test that has to catch it; "not covered" rows are known gaps
 | Silence typed as text (`[BLANK_AUDIO]`, the "Sous-titres réalisés par…" whisper makes up) | "start, then stop": both answer `{text: ""}` |
 | `rec` left recording, or a recording left on disk, after a cancel or the host's exit | "cancel and the host's exit": the stand-in's pid is gone and `<stateDir>/dictation/<chat>` is empty after each |
 | Dictation running when the person didn't turn it on, or a missing program shown as a vague error | "off without a model": `dictation_start` fails with "Dictation is off…"; "Dictation needs sox's rec (… not found)", "Dictation needs whisper.cpp's whisper-cli (… not found)", and no recording left |
+| Live: the text so far lost, the server not used for the final text, or `whisper-server` left running with its model in memory | "live": a stand-in `rec` that writes as it records and a stand-in `whisper-server`; `dictation_peek` answers its text, `dictation_stop` its new text without `whisper-cli`, `peek` is "" after, and the server's pid is gone after the host exits |
 | A held Space in the mod (hold time, spaces removed, text placement, focus loss) | not covered: the box scene of the PR that added it |
 
 ## Composer images (`attachments.test.ts`; E2E `thumb`, `paste`)
