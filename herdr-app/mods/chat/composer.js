@@ -20,6 +20,7 @@ import { alpha, baseName, fileChip, icon, spinner, thumbnail } from "./util.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
 import { PLATFORM } from "./platform.js";
+import { Dictation, LIVE_TOKEN } from "./dictation.js";
 
 const CONTEXTS = ["HerdrChatMenu", "HerdrChatEmpty", "HerdrChatComposer", "HerdrChatAsk", "HerdrChatQuestions"];
 const CARDS = ["HerdrChatAsk", "HerdrChatQuestions"];
@@ -77,7 +78,8 @@ const THUMB = { w: 64, h: 48 };
 export class Composer {
   // `skills()`: the chat's skill commands, [{command, name}] (main.js).
   // `onRemoveChip(chip)`: an image chip's ✕.
-  constructor(cx, { onChange, onPasteOther, onRemoveChip, placeholder, skills }) {
+  // `dictation`: {req, enabled} for the held Space (dictation.js).
+  constructor(cx, { onChange, onPasteOther, onRemoveChip, placeholder, skills, dictation }) {
     this.ta = TextareaState.new({ placeholder: placeholder ?? "Message…" });
     this.ta.set_auto_grow(1, 10);
     this.skills = skills ?? (() => []);
@@ -89,6 +91,8 @@ export class Composer {
     this.menu = null; // {kind: "slash"|"files", query, items, sel, start}
     this.history = null; // {list, i, text}
     this.focused = false;
+    this.box = cx.focus_handle(); // holds the keyboard during a live dictation, so the field draws no caret
+    this.dictation = new Dictation(dictation ?? { req: () => Promise.reject(new Error("no host")), enabled: () => false });
     this.ta.on("change", (_e, cx) => {
       const before = this.value;
       this.value = this.ta.value();
@@ -98,7 +102,12 @@ export class Composer {
       onChange?.(cx);
     });
     this.ta.on("focus", (_e, cx) => { this.focused = true; cx.notify(); });
-    this.ta.on("blur", (_e, cx) => { this.focused = false; cx.notify(); });
+    this.ta.on("blur", (_e, cx) => {
+      if (this.dictation.holding) return;
+      this.focused = false;
+      this.dictation.cancel(cx);
+      cx.notify();
+    });
     this.onPasteOther = onPasteOther;
     this.ta.on("paste_other", (_e, cx) => this.onPasteOther?.(cx));
   }
@@ -143,6 +152,10 @@ export class Composer {
   // in the order they stand, and the rest follows. A pill inside the text
   // leaves its name there; the same skill twice runs once.
   message() {
+    return this.withPills().replaceAll(LIVE_TOKEN.text, "");
+  }
+
+  withPills() {
     const text = this.value;
     const pills = this.skillPills();
     if (!pills.length) return text;
@@ -205,6 +218,7 @@ export class Composer {
   }
 
   clear() {
+    this.dictation.cancel();
     this.set("");
     this.chips = [];
     this.menu = null;
@@ -292,11 +306,16 @@ export class Composer {
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);
     });
-    let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context());
-    for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => c.action(a, cx));
+    let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context()).track_focus(this.box);
+    // While the box holds the keyboard for a dictation, its keys are the dictation's: Escape cancels it.
+    for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => this.dictation.holding ? a === "herdrchat_escape" && this.dictation.cancel(cx) : c.action(a, cx));
     if (PLATFORM.pasteChords.length) wrap = wrap.on_action("herdrchat_paste", (_e, cx) => this.pasteKey(cx));
+    // Always both: a card that opens mid-hold changes the context, and the release must still arrive.
+    wrap = wrap
+      .on_key_down((e, cx) => this.dictation.keyDown(e, this, ["HerdrChatEmpty", "HerdrChatComposer"].includes(this.context()), cx))
+      .on_key_up((e, cx) => this.dictation.keyUp(e, this, cx));
     wrap = wrap.child(Textarea.new(this.ta).w_full().px(14).pt(12).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
-      .token((tok, _cx) => skillPillEl(tok, t)));
+      .token((tok, _cx) => tok.token.id === LIVE_TOKEN.id ? liveTokenEl(tok, this.dictation.state, t) : skillPillEl(tok, t)));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
     const stop = working && !typed;
@@ -312,11 +331,47 @@ export class Composer {
     return v_flex().w_full().rounded(14).border_1().border_color(this.focused ? alpha(t.accent, 0.55) : t.input).bg(t.surface)
       .when(this.focused, (e) => e.shadow_sm())
       .child(wrap)
+      .children([dictationRow(this.dictation.state, this.dictation.live, t)].filter(Boolean))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).pb(6).gap(6).flex_wrap().children(chips)))
       .child(h_flex().h(42).pl(8).pr(6).gap(4).items_center()
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
         .child(btn));
   }
+}
+
+// Under the text while dictating: listening (a dot), starting or transcribing (a spinner), or what failed.
+// A live dictation shows only what failed: the text and its caret say the rest.
+function dictationRow(st, live, t) {
+  if (!st || (live && st.phase !== "error")) return null;
+  const row = h_flex().px(14).pb(6).gap(6).items_center().text_size(12);
+  if (st.phase === "listening") return row.text_color(t.foreground).child(div().w(8).h(8).rounded(4).bg(t.blocked)).child("Listening… release Space to transcribe");
+  if (st.phase === "error") return row.text_color(t.blocked).child(st.message);
+  return row.text_color(t.muted).child(spinner(12, t.muted)).child(st.phase === "starting" ? "Starting the microphone…" : "Transcribing…");
+}
+
+// What a live dictation heard so far, fainter than typed text (its last words when it's longer than the
+// line), then a caret as tall as the voice is loud, its color turning while you speak.
+function liveTokenEl(tok, st, t) {
+  if (!st?.live || st.phase === "error") return div();
+  const lh = Math.max(16, Math.round(tok.line_height));
+  const max = Math.round(lh * 0.62); // about a capital's height
+  const level = st.phase === "listening" ? st.level ?? 0 : 0;
+  const color = level < 0.08 ? t.muted : hue((Date.now() / 1000) * 140);
+  // Standing on the text's baseline, not the line's bottom.
+  const caret = v_flex().h(lh).justify_end().pb(Math.round(lh * 0.24)).child(div().w(7).h(Math.max(2, Math.round(level * max))).rounded(1).bg(color));
+  const text = st.partial
+    ? div().max_w(Math.max(40, tok.available_width - 12)).overflow_hidden().whitespace_nowrap().text_ellipsis_start().text_color(alpha(t.foreground, 0.45)).child(st.partial)
+    : null;
+  return h_flex().h(lh).items_center().gap(1).when(st.lead, (e) => e.pl(4)).children([text, caret].filter(Boolean));
+}
+
+// A bright color at `deg` around the color wheel, as #rrggbb.
+function hue(deg) {
+  const f = (n) => {
+    const k = (n + deg / 30) % 12;
+    return Math.round(255 * (0.6 - 0.32 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0");
+  };
+  return `#${f(0)}${f(8)}${f(4)}`;
 }
 
 // The pill a skill token draws in the text (cards.js draws the same in a sent message).
