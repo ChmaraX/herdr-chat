@@ -151,7 +151,8 @@ export class Speech {
 
   /** The agent's turn ended: what's left of `items` is read, then the reading ends. */
   turnEnd(items: { id: string; text: string }[]): void {
-    if (!this.muted) for (const it of items) if (this.fed.has(it.id) || this.live) this.feed(it.id, it.text, false);
+    // An answer not fed yet came whole between two flushes (a short one): it's new since auto-read began, read it.
+    if (!this.muted) for (const it of items) this.feed(it.id, it.text, false);
     for (const it of items) this.fed.set(it.id, it.text.length); // a stopped turn's rest is never read later
     const l = this.live;
     this.live = null;
