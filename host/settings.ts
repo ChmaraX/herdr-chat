@@ -21,13 +21,16 @@
 //       "live": true, "server": "whisper-server" the text while speaking, through whisper.cpp's server
 //     },
 //     "speech": {                                read an answer aloud (speech.ts); on when present
+//       "engine": "piper",                       piper (the default) or say (macOS)
+//       "voices": {"fr": "fr_FR-siwis-medium"},  piper: the voice per language until one is chosen in the chat
+//       "voicesDir": "~/.local/share/piper/voices", "piper": "piper", "lengthScale": 1.1
 //       "voice": "Thomas", "rate": 190,          say's -v and -r (the system's voice and rate by default)
 //       "rewrite": true, "model": "haiku",       rewritten for the ear by claude -p first (false: read as it is)
-//       "say": "say", "player": "afplay",        the two programs, from PATH by default
+//       "say": "say", "player": "afplay",        the programs, from PATH by default
 //       "claude": "claude"                       the rewrite's claude (install's by default)
 //     }
 //   }
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DictationSettings } from "./dictation.ts";
@@ -71,7 +74,13 @@ export function speechSettings(mine: Rec, claude: string | null, home = homedir(
   const d: Rec | null = mine.speech && typeof mine.speech === "object" ? mine.speech : null;
   if (!d) return null;
   const rate = Number(d.rate);
-  return { voice: str(d.voice), rate: rate > 0 ? Math.round(rate) : null, rewrite: d.rewrite !== false, model: str(d.model) ?? "haiku",
+  const scale = Number(d.lengthScale);
+  const localPiper = join(home, ".local", "bin", "piper");
+  return { engine: d.engine === "say" ? "say" : "piper",
+    piper: expandHome(str(d.piper) ?? (existsSync(localPiper) ? localPiper : "piper"), home),
+    voicesDir: expandHome(str(d.voicesDir) ?? "~/.local/share/piper/voices", home),
+    voices: strings(d.voices), lengthScale: scale > 0 ? scale : null,
+    voice: str(d.voice), rate: rate > 0 ? Math.round(rate) : null, rewrite: d.rewrite !== false, model: str(d.model) ?? "haiku",
     say: expandHome(str(d.say) ?? "say", home), player: expandHome(str(d.player) ?? "afplay", home),
     claude: expandHome(str(d.claude) ?? str(mine.claude?.command) ?? claude ?? "claude", home) };
 }

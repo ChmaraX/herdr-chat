@@ -130,7 +130,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   const appHome = resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir()));
   const chatConfig = readChatConfig(appHome);
   const dictation = new Dictation(chatConfig.dictation, join(stateDir, "dictation", chatId));
-  const speech = new Speech(chatConfig.speech, join(stateDir, "speech", chatId));
+  const speech = new Speech(chatConfig.speech, join(stateDir, "speech", chatId), join(appHome, "data", "herdr-chat", "speech.json"));
   const term = new Terminal(process.stdout, process.stdin, herdrApp(provider));
   const chat = new Chat({
     chat: chatId, cwd, session, adapter, terminal: terminalId, log,

@@ -36,6 +36,20 @@ export class Speech {
       } catch (e) {
         return this.fail(st, e, cx);
       }
+      this.poll(st, cx);
+    });
+  }
+
+  // Follows a reading the host started on its own (a voice's sample, when it's chosen).
+  watch(cx) {
+    const st = { phase: "preparing", id: null, bands: [] };
+    this.state = st;
+    cx.notify();
+    this.poll(st, cx);
+  }
+
+  poll(st, cx) {
+    cx.spawn(async (cx) => {
       while (this.state === st) {
         let p;
         try {
@@ -47,6 +61,7 @@ export class Speech {
         if (p?.phase === "idle") { this.state = null; return cx.notify(); }
         if (p?.phase === "error") return this.fail(st, new Error(p.error ?? "Reading aloud failed"), cx);
         st.phase = p?.phase ?? st.phase;
+        st.voice = p?.voice ?? st.voice;
         st.bands = (p?.bands ?? []).map((v, i) => Math.max(Number(v) || 0, (st.bands[i] ?? 0) * FALL));
         cx.notify();
         await cx.sleep(PEEK_EVERY_MS);
@@ -83,7 +98,7 @@ export class Speech {
     if (st.phase === "preparing") {
       return base.text_color(t.muted).tooltip(tip).child(spinner(12, t.muted)).child("Preparing the reading…");
     }
-    return base.text_color(t.foreground).tooltip(tip).child(equalizer(st.bands, t)).child("Reading aloud").child(div().text_color(t.dim).child(icon("square", 10)));
+    return base.text_color(t.foreground).tooltip(tip).child(equalizer(st.bands, t)).child(st.voice ? `Reading aloud · ${voiceName(st.voice)}` : "Reading aloud").child(div().text_color(t.dim).child(icon("square", 10)));
   }
 }
 
@@ -102,6 +117,9 @@ export function speakButton(speech, t, keyHint, onClick) {
     .on_click((_e, cx) => onClick(cx))
     .child(inner);
 }
+
+// A Piper voice's short name: fr_FR-siwis-medium → siwis.
+export const voiceName = (id) => String(id).split("-")[1] ?? String(id);
 
 // One bar a band, growing from the middle, its color turning while the voice sounds.
 function equalizer(bands, t, { max = BAR_MAX, w = 3, only = null } = {}) {

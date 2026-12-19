@@ -110,6 +110,14 @@ export function footerControls(v, t, { width }) {
       .child(icon("shield", 12.5)).when(!iconOnly, (e) => e.child(div().max_w(tier === "md" ? 80 : 120).truncate().child(label))).child(chevron()));
     drawn.push("permission");
   }
+  const voices = v.updater.cfg?.speech === true ? v.voiceLabel() : null;
+  if (voices) {
+    const iconOnly = tier === "xs" || tier === "sm";
+    left.push(chipEl("chip-voice", t, { tip: `Reading voices: ${voices} · click to change`, onClick: (_e, cx) => v.control("chip:voice", cx) })
+      .when(iconOnly, (e) => e.px(6))
+      .child(icon("volume-2", 12.5)).when(!iconOnly, (e) => e.child(div().max_w(tier === "md" ? 90 : 140).truncate().child(voices))).child(chevron()));
+    drawn.push("voice");
+  }
   const u = s.usage;
   const showCost = v.costShown();
   const cost = !showCost || tier !== "full" ? null : u?.cost ?? null;

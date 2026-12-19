@@ -1840,6 +1840,12 @@ export class Chat {
       case "speak_stop":
         this.opts.speech?.stop();
         return {};
+      case "speech_voices":
+        if (!this.opts.speech) throw new Error("Reading aloud isn't available in this chat");
+        return this.opts.speech.voices();
+      case "set_speech_voice":
+        if (!this.opts.speech) throw new Error("Reading aloud isn't available in this chat");
+        return this.opts.speech.choose(String(a.voice ?? ""));
       case "detach_image":
         return this.detachImage(String(a.path ?? ""));
       case "sweep_attachments":

@@ -32,7 +32,7 @@ import { agents, appHome, closeOverlay, readTextFile, focused, hc, home, nextCom
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { PLATFORM } from "./platform.js";
-import { Speech, speakButton } from "./speech.js";
+import { Speech, speakButton, voiceName } from "./speech.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
@@ -839,6 +839,7 @@ export default class HerdrChat extends View {
       cx.spawn(async (cx) => {
         const note = await this.updater.onWelcome(rec, this.healing?.oldPid);
         if (note) this.flash(note, cx);
+        if (this.updater.cfg?.speech === true) this.loadVoices(cx);
         this.debug.mark();
         cx.notify();
       });
@@ -1339,6 +1340,56 @@ export default class HerdrChat extends View {
     }, { hint: keyHint("effort") }), cx);
   }
 
+  // The Piper voices and the one each language reads with (the footer's voice chip); quiet when it fails.
+  loadVoices(cx) {
+    this.req("speech_voices", {}, cx).then((d) => {
+      this.speechVoices = d?.voices?.length ? d : null;
+      this.debug.mark();
+      cx.notify();
+    }, () => {});
+  }
+
+  // One tab per language; picking a voice makes it read that language, in every chat, and it says so.
+  openVoicePicker(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const d = await this.req("speech_voices", {}, cx);
+        const voices = d?.voices ?? [];
+        if (!voices.length) return this.flash(d?.engine === "say" ? "Voices are Piper's: set \"engine\": \"piper\" in speech" : "No Piper voice installed", cx);
+        this.speechVoices = d;
+        const langs = [...new Set(voices.map((v) => v.lang))];
+        const rows = (lang) => voices.filter((v) => v.lang === lang)
+          .map((v) => ({ value: v.id, label: v.name, detail: `${v.language} · ${v.quality} · ${v.id}`, current: this.speechVoices?.chosen?.[lang] === v.id, v }));
+        const picker = new Picker("voice", "Reading voice", rows(langs[0]), (it, cx) => {
+          this.closePicker(cx);
+          cx.spawn(async (cx) => {
+            try {
+              const r = await this.req("set_speech_voice", { voice: it.v.id }, cx);
+              this.speechVoices = { ...this.speechVoices, chosen: r?.chosen ?? this.speechVoices?.chosen };
+              this.speech.watch(cx);
+            } catch (e) {
+              this.flash(`voice: ${message(e)}`, cx);
+            }
+          });
+        }, {
+          scopes: langs.length < 2 ? null : {
+            labels: langs.map((l) => voices.find((v) => v.lang === l)?.language ?? l), index: 0,
+            onChange: (i, cx) => { picker.setItems(rows(langs[i]), {}, cx); this.debug.mark(); },
+          },
+        });
+        this.openPicker(picker, cx);
+      } catch (e) {
+        this.flash(`voices: ${message(e)}`, cx);
+      }
+    });
+  }
+
+  // The chosen voices' short names, for the footer chip: "siwis · ryan".
+  voiceLabel() {
+    const c = this.speechVoices?.chosen;
+    return c ? Object.values(c).map(voiceName).join(" · ") : null;
+  }
+
   // Permission modes (capabilities.permissionModes): Ask, Accept edits, Plan… as the agent names them.
   openModePicker(cx) {
     const s = this.store.state;
@@ -1750,6 +1801,7 @@ export default class HerdrChat extends View {
       case "chip:model": return this.openModelPicker(cx);
       case "chip:thinking": return this.openThinkingPicker(cx);
       case "chip:permission": return this.openModePicker(cx);
+      case "chip:voice": return this.openVoicePicker(cx);
       case "handoff:return": return this.returnToChat(cx);
       case "handoff:show": return this.showHandoff(cx);
       case "handoff:close": return this.closeTui(cx);
