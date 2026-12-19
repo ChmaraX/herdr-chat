@@ -173,9 +173,11 @@ twice a second, and gives the final text faster. It starts with the first
 dictation and ends after 2 minutes unused. A short press still types a space. On macOS, the first recording
 asks for microphone access for Herdr Core. Not on Windows yet.
 
-`speech` turns on reading an answer aloud: ⇧⌘V or the speaker next to Send
-reads the last answer (again: stop), and the speaker under an answer reads
-that one. A small model first rewrites the answer for the ear (`claude -p`,
+`speech` turns on reading an answer aloud: ⇧⌘V reads the last answer (again:
+stop), and the speaker under an answer reads that one. The button next to Send
+turns on auto-read for that chat: each answer is read as the agent writes it,
+paragraph by paragraph, narration between tool calls included; dictating,
+sending a message or stopping the reading cuts it. A small model first rewrites the answer for the ear (`claude -p`,
 `model` `haiku` by default, with your Claude Code login): spoken sentences,
 nothing left out, code and tables told rather than read, and the answer's
 language. It speaks on this computer with [Piper](https://github.com/OHF-Voice/piper1-gpl)

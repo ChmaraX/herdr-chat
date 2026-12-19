@@ -32,7 +32,7 @@ import { agents, appHome, closeOverlay, readTextFile, focused, hc, home, nextCom
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { PLATFORM } from "./platform.js";
-import { Speech, speakButton, voiceName } from "./speech.js";
+import { Speech, autoButton, voiceName } from "./speech.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
@@ -873,6 +873,8 @@ export default class HerdrChat extends View {
 
   afterState(cx) {
     const s = this.store.state;
+    // A reading the host started (auto-read, a voice's sample): follow it.
+    if (s.speaking && !this.speech.active) this.speech.watch(cx);
     // A permission or questions card leaves the keyboard in the composer
     // (number keys, Enter and Esc answer while it's empty).
     this.dialog.sync(s.dialog);
@@ -1232,6 +1234,13 @@ export default class HerdrChat extends View {
     }
     this.debug.mark();
     cx.notify();
+  }
+
+  // Auto-read on or off, for this chat: off also ends a reading.
+  toggleAutoRead(cx) {
+    const on = this.store.state.speechAuto !== true;
+    if (!on && this.speech.active) this.speech.stop(cx);
+    this.fire("set_speech_auto", { on }, cx);
   }
 
   // Reads answer `id` aloud (null: the last one), or stops the reading.
@@ -2438,9 +2447,8 @@ export default class HerdrChat extends View {
     const hintText = this.flashText?.text ?? (s.dialog ? (s.dialog.method === "permission" ? "Answer above · Esc denies" : "Answer above · Esc cancels") : working
       ? [sendKey && `${sendKey} ${s.capabilities?.steer === false ? "queues" : "steers"}`, followKey && `${followKey} after this run`, "Esc stops"].filter(Boolean).join(" · ")
       : this.composer.focused && !this.composer.value ? [sendKey && `${sendKey} sends`, "Shift+Enter new line", "/ commands", "@ files", this.peekMode && "Esc closes"].filter(Boolean).join(" · ") : null);
-    // Next to Send: read the last answer aloud, while there is one (or a reading runs).
-    const listen = this.updater.cfg?.speech === true && (this.speech.active || this.store.lastAssistantText())
-      ? speakButton(this.speech, t, keyHint("speak"), (cx) => this.speak(null, cx)) : null;
+    // Next to Send: auto-read on or off (each answer read aloud as it's written).
+    const listen = this.updater.cfg?.speech === true ? autoButton(this.speech, this.store.state.speechAuto === true, t, (cx) => this.toggleAutoRead(cx)) : null;
     const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, listen, action: (a, cx) => this.action(a, cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));

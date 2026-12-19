@@ -80,6 +80,10 @@ export type ChatState = {
   usage: { contextTokens: number | null; contextWindow: number | null; percent: number | null; cost: number | null } | null;
   /** The account's usage limits (a subscription's windows, as the agent reports them: the `limits` event); null: none yet. */
   limits: UsageLimit[] | null;
+  /** Auto-read: the agent's answers are read aloud as they're written (set_speech_auto). */
+  speechAuto: boolean;
+  /** A reading aloud runs (speak, auto-read, a voice's sample): the chat follows it with speak_peek. */
+  speaking: boolean;
   queue: Queue;
   dialog: Dialog | null;
   dialogsPending: number;
@@ -103,7 +107,7 @@ export type ChatState = {
   historyPending: boolean;
 };
 
-const URGENT = new Set<keyof ChatState>(["phase", "dialog", "dialogsPending", "queue", "error", "editorText", "handoff", "conflict"]);
+const URGENT = new Set<keyof ChatState>(["speaking", "phase", "dialog", "dialogsPending", "queue", "error", "editorText", "handoff", "conflict"]);
 
 /**
  * The two lanes above the composer. Steering is the agent's queue; the
@@ -240,7 +244,7 @@ export class Chat {
     this.catalog = new SessionCatalog(opts.adapter.sessions, opts.cwd, () => this.state.sessionFile);
     this.state = {
       phase: "starting", error: null, cwd: opts.cwd, sessionFile: opts.session, sessionName: null, agentVersion: null,
-      model: null, thinking: null, plan: null, usage: null, limits: null, queue: { steering: [], followUp: [] }, dialog: null, dialogsPending: 0,
+      model: null, thinking: null, plan: null, usage: null, limits: null, speechAuto: false, speaking: false, queue: { steering: [], followUp: [] }, dialog: null, dialogsPending: 0,
       statuses: [], widgets: [], title: null, editorText: null, commands: [],
       provider: this.adapter.id, providerName: this.adapter.name, capabilities: structuredClone(this.adapter.capabilities), permissionMode: null,
       // Until start() knows the session: a client may connect before it runs (main.ts listens first).
@@ -248,6 +252,7 @@ export class Chat {
     };
     this.state.commands = this.menu();
     this.git = new GitWatch(opts.cwd, (git) => this.set({ git }), opts.log);
+    if (opts.speech) opts.speech.onActive = (speaking) => { this.set({ speaking }); this.schedule(); };
   }
 
   /** The agent's own commands, from the last `commands()`. */
@@ -329,6 +334,7 @@ export class Chat {
     const upsert: Item[] = [];
     for (const it of this.timeline.items) if (this.timeline.dirty.has(it.id)) upsert.push(it);
     for (const it of upsert) this.render.prepare(it);
+    if (this.opts.speech?.auto) for (const it of upsert) if (it.kind === "assistant" && !it.parent) this.opts.speech.feed(it.id, it.text, it.streaming);
     const remove = [...this.timeline.removed];
     this.timeline.dirty.clear();
     this.timeline.removed.clear();
@@ -975,6 +981,7 @@ export class Chat {
     this.autonomousNotice = null;
     const stopped = aborted || this.runAborted;
     this.timeline.closeOpen(stopped ? "aborted" : "settled", this.agent);
+    this.opts.speech?.turnEnd(this.answers());
     if (this.state.phase === "working" || this.state.phase === "starting") this.set({ phase: "idle" });
     this.clearCommandHint();
     this.refreshStats();
@@ -1728,6 +1735,13 @@ export class Chat {
     if (this.state.phase === "error") throw new Error(this.state.error ?? `${this.agent} failed to start`);
   }
 
+  /** The agent's answers (not a sub-agent's), as auto-read follows them. */
+  private answers(): { id: string; text: string }[] {
+    const out: { id: string; text: string }[] = [];
+    for (const it of this.timeline.items) if (it.kind === "assistant" && !it.parent) out.push({ id: it.id, text: it.text });
+    return out;
+  }
+
   /** Answer `id`, or the last answer with text (not a sub-agent's) when `id` is null. */
   answer(id: string | null): { id: string; text: string } {
     const it = id ? this.timeline.get(id) : [...this.timeline.items].reverse().find((i) => i.kind === "assistant" && !i.parent && i.text.trim());
@@ -1761,6 +1775,7 @@ export class Chat {
         const text = String(a.text ?? "");
         // A draft the client won't hear was rejected (the failed `send` gives it back otherwise) goes back to the composer.
         const onRejected = own ? (unheard: boolean) => { if (unheard) this.returnToComposer([text]); } : undefined;
+        if (own) this.opts.speech?.interrupt();
         return this.send({ text: a.text, images: a.images, mode: a.mode, source: own ? "composer" : "external", from }, { onRejected });
       }
       case "abort":
@@ -1818,7 +1833,14 @@ export class Chat {
         return this.clipboardImage();
       case "attach_image":
         return this.opts.attachments.fromFile(String(a.path ?? ""));
+      case "set_speech_auto":
+        if (!this.opts.speech) throw new Error("Reading aloud isn't available in this chat");
+        this.opts.speech.setAuto(a.on === true, this.answers());
+        this.set({ speechAuto: this.opts.speech.auto });
+        this.schedule();
+        return { on: this.opts.speech.auto };
       case "dictation_start":
+        this.opts.speech?.silence(); // the microphone would hear the reading
         if (!this.opts.dictation) throw new Error("Dictation isn't available in this chat");
         return this.opts.dictation.start();
       case "dictation_stop":
@@ -1838,7 +1860,7 @@ export class Chat {
       case "speak_peek":
         return this.opts.speech?.peek() ?? { phase: "idle", bands: [] };
       case "speak_stop":
-        this.opts.speech?.stop();
+        this.opts.speech?.silence();
         return {};
       case "speech_voices":
         if (!this.opts.speech) throw new Error("Reading aloud isn't available in this chat");

@@ -18,7 +18,7 @@ export type SpeechSettings = {
 /** A Piper voice in `voicesDir`: `id` is its file name without `.onnx`, `lang` its language family ("fr"). */
 export type Voice = { id: string; lang: string; language: string; name: string; quality: string };
 
-export type SpeechPhase = "idle" | "preparing" | "speaking" | "error";
+export type SpeechPhase = "idle" | "preparing" | "speaking" | "waiting" | "error";
 
 const REWRITE_TIMEOUT_MS = 60_000;
 const SAMPLE_RATE = 22050;
@@ -36,6 +36,17 @@ Short spoken sentences, joined as one speaks. No markdown, no lists, no URLs, no
 Never read code, a diff, a table, a command or a long path: say in a few words what it holds and that it is on screen.
 Keep the answer's language. Start with its ISO 639-1 code in brackets, as [fr] or [en], then the text to say, nothing else.`;
 
+const LIVE_PROMPT = `You turn a coding agent's answer into text a speech synthesizer reads aloud to the person who asked, while the agent is still writing it.
+You get it in parts, in order: rewrite each part as it comes, carrying on from the parts before (no greeting, no recap, nothing repeated).
+The parts are the agent's own words: never comment on them, on this task or on what comes next.
+Keep every piece of information (numbers, names, decisions, questions asked) and add none.
+Short spoken sentences, joined as one speaks. No markdown, no lists, no URLs, no symbols read out.
+Never read code, a diff, a table, a command or a long path: say in a few words what it holds and that it is on screen.
+Keep the answer's language. Start each reply with its ISO 639-1 code in brackets, as [fr] or [en], then the text to say, nothing else.`;
+
+/** A part waits for this much text, or a paragraph's end, before it goes to the rewrite. */
+const PART_CHARS = 300;
+
 /** What a voice says when it's chosen, by language. */
 const SAMPLES: Record<string, string> = {
   fr: "Bonjour, c'est la voix que tu as choisie pour lire les réponses en français.",
@@ -48,13 +59,34 @@ type Run = {
   playing: { clip: Clip; at: number } | null;
   /** The answer's language, once the rewrite said it (or guessed from the text), and the voice it got. */
   lang: string | null; voice: string | null;
+  /** Fed as the agent writes (auto-read): between parts, the reading waits for more. */
+  live?: boolean;
 };
 
 export class Speech {
   private settings: SpeechSettings | null;
   private dir: string;
-  private run: Run | null = null;
+  private current: Run | null = null;
   private prefsFile: string | null;
+  /** Auto-read: each answer is read as it's written. */
+  auto = false;
+  /** Stopped by the person: the rest of this turn stays quiet. */
+  private muted = false;
+  /** Per answer, how much of its text went to the reading. */
+  private fed = new Map<string, number>();
+  private live: { run: Run; chunks: Channel<string>; rewriter: Rewriter | null } | null = null;
+  /** A reading started or ended (the chat's `speaking`). */
+  onActive: (on: boolean) => void = () => {};
+
+  private get run(): Run | null {
+    return this.current;
+  }
+
+  private set run(r: Run | null) {
+    const was = this.current !== null;
+    this.current = r;
+    if (was !== (r !== null)) this.onActive(r !== null);
+  }
 
   /** `prefsFile`: the voices the person chose, one per language, shared by every chat. */
   constructor(settings: SpeechSettings | null, dir: string, prefsFile: string | null = null) {
@@ -69,12 +101,78 @@ export class Speech {
     const s = this.settings;
     if (!s) throw new Error('Reading aloud is off: set "speech" in herdr-chat\'s settings.json');
     if (!text.trim()) throw new Error("Nothing to read");
+    if (this.live) this.muted = true; // a reading asked for: this turn's auto-read gives way
     this.stop();
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    const run: Run = { phase: "preparing", stopped: false, dir: mkdtempSync(join(this.dir, "say-")), procs: new Set(), playing: null, lang: null, voice };
-    this.run = run;
+    const run = this.newRun(voice);
     void this.read(run, { ...s, rewrite: s.rewrite && rewrite }, text);
     return {};
+  }
+
+  private newRun(voice: string | null, live = false): Run {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const run: Run = { phase: "preparing", stopped: false, dir: mkdtempSync(join(this.dir, "say-")), procs: new Set(), playing: null, lang: null, voice, live };
+    this.run = run;
+    return run;
+  }
+
+  /** Auto-read on or off. On: what `items` hold now is not read, only what comes. */
+  setAuto(on: boolean, items: { id: string; text: string }[]): void {
+    if (on && !this.settings) throw new Error('Reading aloud is off: set "speech" in herdr-chat\'s settings.json');
+    this.auto = on;
+    this.muted = false;
+    this.fed = new Map(items.map((it) => [it.id, it.text.length]));
+    if (!on && this.live) this.stop();
+  }
+
+  /** An answer's text as it streams: each part that's complete goes to the reading. */
+  feed(id: string, text: string, streaming: boolean): void {
+    const s = this.settings;
+    if (!this.auto || this.muted || !s) return;
+    const from = this.fed.get(id) ?? 0;
+    const end = readyEnd(text, from, !streaming);
+    if (end <= from) return;
+    this.fed.set(id, end);
+    const part = text.slice(from, end);
+    if (!part.trim()) return;
+    const live = this.live && !this.live.run.stopped && this.run === this.live.run ? this.live : this.startLive(s);
+    if (live.rewriter && !live.rewriter.failed) live.rewriter.send(forModel(part), part);
+    else chunk(plain(part), live.chunks, false);
+  }
+
+  private startLive(s: SpeechSettings): NonNullable<Speech["live"]> {
+    this.stop();
+    const run = this.newRun(null, true);
+    const chunks = new Channel<string>();
+    const rewriter = s.rewrite ? new Rewriter(run, s, chunks, LIVE_PROMPT) : null;
+    this.live = { run, chunks, rewriter };
+    void this.perform(run, s, chunks);
+    return this.live;
+  }
+
+  /** The agent's turn ended: what's left of `items` is read, then the reading ends. */
+  turnEnd(items: { id: string; text: string }[]): void {
+    if (!this.muted) for (const it of items) if (this.fed.has(it.id) || this.live) this.feed(it.id, it.text, false);
+    for (const it of items) this.fed.set(it.id, it.text.length); // a stopped turn's rest is never read later
+    const l = this.live;
+    this.live = null;
+    this.muted = false;
+    if (!l) return;
+    if (l.rewriter && !l.rewriter.failed) {
+      l.rewriter.end();
+      void l.rewriter.done.catch(() => {}).finally(() => l.chunks.end());
+    } else l.chunks.end();
+  }
+
+  /** The person spoke or stopped the reading: quiet until the agent's next turn. */
+  silence(): void {
+    if (this.live || this.run) this.muted = this.auto;
+    this.stop();
+  }
+
+  /** The person sent a message: the reading ends, and the next turn is read. */
+  interrupt(): void {
+    this.muted = false;
+    this.stop();
   }
 
   /** The Piper voices installed, and the one each language reads with. */
@@ -141,6 +239,7 @@ export class Speech {
 
   stop(): void {
     const run = this.run;
+    if (this.live?.run === run) this.live = null;
     this.run = null;
     if (run) end(run);
   }
@@ -149,13 +248,19 @@ export class Speech {
     this.stop();
   }
 
-  private async read(run: Run, s: SpeechSettings, text: string): Promise<void> {
+  private read(run: Run, s: SpeechSettings, text: string): Promise<void> {
     const chunks = new Channel<string>();
+    if (s.rewrite) {
+      const r = new Rewriter(run, s, chunks, PROMPT);
+      r.send(forModel(text), text);
+      r.end();
+      void r.done.catch(() => {}).finally(() => chunks.end());
+    } else chunk(plain(text), chunks, true);
+    return this.perform(run, s, chunks);
+  }
+
+  private async perform(run: Run, s: SpeechSettings, chunks: Channel<string>): Promise<void> {
     const clips = new Channel<Clip>();
-    const writing = s.rewrite
-      ? rewrite(run, s, forModel(text), chunks).catch(() => (chunks.pushed ? undefined : chunk(plain(text), chunks, true)))
-      : Promise.resolve(chunk(plain(text), chunks, true));
-    void writing.finally(() => chunks.end());
     const synthesizing = (async () => {
       let n = 0;
       for (let c = await chunks.next(); c !== null && !run.stopped; c = await chunks.next()) {
@@ -171,6 +276,7 @@ export class Speech {
       for (let clip = await clips.next(); clip !== null && !run.stopped; clip = await clips.next()) {
         run.phase = "speaking";
         await play(run, s, clip);
+        if (run.live && !run.stopped) run.phase = "waiting";
       }
       await synthesizing;
       if (!run.stopped && this.run === run) this.run = null;
@@ -197,48 +303,122 @@ function end(run: Run): void {
   rmSync(run.dir, { recursive: true, force: true });
 }
 
-/** The model's text, streamed, cut into chunks for `say` as sentences end. */
-function rewrite(run: Run, s: SpeechSettings, text: string, out: Channel<string>): Promise<void> {
-  const args = ["-p", "--model", s.model, "--setting-sources", "", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-    "--no-session-persistence", "--system-prompt", PROMPT, "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
-  const proc = spawn(s.claude, args, { cwd: run.dir, stdio: ["pipe", "pipe", "pipe"] });
-  run.procs.add(proc);
-  proc.stdin!.end(text);
-  let buf = "";
-  let first = true;
-  let tagged = false;
-  const flush = (all: boolean) => {
-    if (!tagged) {
-      const m = /^\s*\[([a-z]{2})\]\s*/i.exec(buf);
-      if (m) { run.lang = m[1]!.toLowerCase(); buf = buf.slice(m[0].length); tagged = true; }
-      else if (all || buf.trimStart().length > 6) tagged = true;
-      else return;
-    }
-    const cut = all ? buf.length : lastSentenceEnd(buf);
-    if (cut <= 0 || (!all && !first && cut < CHUNK_CHARS)) return;
-    const piece = buf.slice(0, cut).trim();
-    buf = buf.slice(cut);
-    if (piece) { out.push(piece); first = false; }
-  };
-  createInterface({ input: proc.stdout! }).on("line", (line) => {
-    let d: any;
-    try { d = JSON.parse(line); } catch { return; }
-    const delta = d?.type === "stream_event" && d.event?.type === "content_block_delta" ? d.event.delta : null;
-    if (delta?.type !== "text_delta" || typeof delta.text !== "string") return;
-    buf += delta.text;
-    flush(false);
-  });
-  const timer = setTimeout(() => proc.kill("SIGTERM"), REWRITE_TIMEOUT_MS);
-  return new Promise((resolve, reject) => {
-    proc.once("error", (e) => reject(e));
-    proc.once("close", (code) => {
-      clearTimeout(timer);
-      run.procs.delete(proc);
-      flush(true);
-      if (code === 0 || out.pushed) resolve();
-      else reject(new Error(`the rewrite exited with ${code}`));
+/** A claude -p session that rewrites what it's sent, one message after the other (stream-json in and out),
+ *  its text cut into chunks as sentences end. Messages sent while one is rewritten go together next.
+ *  A rewrite that fails reads the messages it didn't rewrite as they are (`plain`). */
+class Rewriter {
+  failed = false;
+  done: Promise<void>;
+  private proc: ChildProcess;
+  private queue: { text: string; raw: string }[] = [];
+  private current: { text: string; raw: string; said: boolean } | null = null;
+  private ended = false;
+  private timer?: NodeJS.Timeout;
+  private out: Channel<string>;
+
+  constructor(run: Run, s: SpeechSettings, out: Channel<string>, prompt: string) {
+    this.out = out;
+    const args = ["-p", "--model", s.model, "--setting-sources", "", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+      "--no-session-persistence", "--system-prompt", prompt, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
+    const proc = this.proc = spawn(s.claude, args, { cwd: run.dir, stdio: ["pipe", "pipe", "pipe"] });
+    run.procs.add(proc);
+    proc.stdin!.on("error", () => {});
+    let buf = "";
+    let first = true;
+    let tagged = false;
+    const flush = (all: boolean) => {
+      if (!tagged) {
+        const m = /^\s*\[([a-z]{2})\]\s*/i.exec(buf);
+        if (m) { run.lang ??= m[1]!.toLowerCase(); buf = buf.slice(m[0].length); tagged = true; }
+        else if (all || buf.trimStart().length > 6) tagged = true;
+        else return;
+      }
+      const cut = all ? buf.length : lastSentenceEnd(buf);
+      if (cut <= 0 || (!all && !first && cut < CHUNK_CHARS)) return;
+      const piece = buf.slice(0, cut).trim();
+      buf = buf.slice(cut);
+      if (piece) { out.push(piece); first = false; if (this.current) this.current.said = true; }
+    };
+    createInterface({ input: proc.stdout! }).on("line", (line) => {
+      let d: any;
+      try { d = JSON.parse(line); } catch { return; }
+      if (d?.type === "stream_event" && d.event?.type === "message_start") { buf = ""; first = true; tagged = false; return; }
+      if (d?.type === "result") {
+        flush(true);
+        clearTimeout(this.timer);
+        this.current = null;
+        return this.pump();
+      }
+      const delta = d?.type === "stream_event" && d.event?.type === "content_block_delta" ? d.event.delta : null;
+      if (delta?.type !== "text_delta" || typeof delta.text !== "string") return;
+      buf += delta.text;
+      flush(false);
     });
-  });
+    this.done = new Promise((resolve, reject) => {
+      const fail = (e: Error) => {
+        this.failed = true;
+        const left = [...(this.current && !this.current.said ? [this.current] : []), ...this.queue];
+        this.current = null;
+        this.queue = [];
+        for (const m of left) chunk(plain(m.raw), out, false);
+        reject(e);
+      };
+      proc.once("error", fail);
+      proc.once("close", (code) => {
+        clearTimeout(this.timer);
+        run.procs.delete(proc);
+        flush(true);
+        if (code === 0 && !this.current && !this.queue.length) resolve();
+        else if (!run.stopped) fail(new Error(`the rewrite exited with ${code}`));
+        else resolve();
+      });
+    });
+  }
+
+  /** `text` to rewrite; `raw`, what's read if the rewrite fails. */
+  send(text: string, raw: string): void {
+    this.queue.push({ text, raw });
+    this.pump();
+  }
+
+  /** Nothing more to send: the session ends once it's rewritten all. */
+  end(): void {
+    this.ended = true;
+    this.pump();
+  }
+
+  private pump(): void {
+    if (this.current || this.failed) return;
+    if (this.queue.length) {
+      const all = this.queue;
+      this.queue = [];
+      this.current = { text: all.map((m) => m.text).join("\n\n"), raw: all.map((m) => m.raw).join("\n\n"), said: false };
+      this.proc.stdin!.write(JSON.stringify({ type: "user", message: { role: "user", content: this.current.text } }) + "\n");
+      this.timer = setTimeout(() => this.proc.kill("SIGTERM"), REWRITE_TIMEOUT_MS);
+    } else if (this.ended) this.proc.stdin!.end();
+  }
+}
+
+/** Where the text from `from` on is ready to read: the end of its last paragraph (blank line, outside a
+ *  code block), or of a sentence once PART_CHARS are waiting; all of it when `done`. */
+export function readyEnd(text: string, from: number, done: boolean): number {
+  if (done) return text.length;
+  let fence = false;
+  let end = from;
+  let at = from;
+  for (;;) {
+    const nl = text.indexOf("\n", at);
+    if (nl < 0) break;
+    const line = text.slice(at, nl);
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    else if (!fence && !line.trim() && nl > from) end = nl + 1;
+    at = nl + 1;
+  }
+  if (!fence && text.length - end > PART_CHARS) {
+    const tail = lastSentenceEnd(text.slice(end));
+    if (tail > 0) end += tail;
+  }
+  return end;
 }
 
 /** Where the last full sentence in `s` ends (0: none yet). */

@@ -98,22 +98,24 @@ export class Speech {
     if (st.phase === "preparing") {
       return base.text_color(t.muted).tooltip(tip).child(spinner(12, t.muted)).child("Preparing the reading…");
     }
-    return base.text_color(t.foreground).tooltip(tip).child(equalizer(st.bands, t)).child(st.voice ? `Reading aloud · ${voiceName(st.voice)}` : "Reading aloud").child(div().text_color(t.dim).child(icon("square", 10)));
+    const what = st.phase === "waiting" ? "Waiting for the agent…" : "Reading aloud";
+    return base.text_color(t.foreground).tooltip(tip).child(equalizer(st.bands, t)).child(st.voice ? `${what} · ${voiceName(st.voice)}` : what).child(div().text_color(t.dim).child(icon("square", 10)));
   }
 }
 
-// The composer's button, next to Send: reads the last answer; while reading, its bars move and a click stops.
-export function speakButton(speech, t, keyHint, onClick) {
+// The composer's button, next to Send: auto-read on or off (each answer read as it's written). While a
+// reading runs, its bars move; off, a click also ends the reading.
+export function autoButton(speech, auto, t, onClick) {
   const st = speech.state;
-  const on = speech.active;
-  const k = keyHint ? ` (${keyHint})` : "";
-  const inner = !on ? icon("volume-2", 15)
-    : st.phase === "preparing" ? spinner(14, t.muted)
-    : equalizer(st.bands, t, { max: 14, w: 2, only: [0, 2, 4, 6] });
+  const reading = speech.active && st.phase !== "preparing";
+  const inner = reading ? equalizer(st.bands, t, { max: 14, w: 2, only: [0, 2, 4, 6] })
+    : speech.active ? spinner(14, auto ? t.accent : t.muted)
+    : icon(auto ? "audio-lines" : "volume-x", 15);
   return h_flex().id("speak-btn").flex_none().w(30).h(30).rounded(10).items_center().justify_center().cursor_pointer()
-    .bg(on ? alpha(t.accent, 0.14) : t.raised).text_color(on ? t.accent : t.muted)
+    .bg(auto ? alpha(t.accent, 0.16) : t.raised).text_color(auto ? t.accent : t.dim)
+    .when(auto, (e) => e.border_1().border_color(alpha(t.accent, 0.45)))
     .hover((x) => x.text_color(t.foreground).opacity(0.85))
-    .tooltip(on ? `Stop reading${k}` : `Read the last answer aloud${k}`)
+    .tooltip(auto ? "Auto-read answers: on · click to turn off" : "Auto-read answers: off · click to read each answer aloud as it's written")
     .on_click((_e, cx) => onClick(cx))
     .child(inner);
 }
