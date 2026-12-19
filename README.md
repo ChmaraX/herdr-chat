@@ -38,6 +38,9 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   each starts over in the tooltip. Pi, Antigravity, omp and Devin report
   none, so they show none. They come with the agent's responses, so a new
   chat shows them after its first answer.
+- **Dictation** - hold Space in the composer, speak, release. Transcribed
+  on this computer with whisper.cpp, live as you speak if you like; off
+  until you turn it on ([Configuration](#configuration)).
 - **Slash commands and skills** - your commands, prompt templates and
   skills, plus the built-ins (`/model`, `/compact`, `/resume`, `/fork`,
   `/tui`…). A skill becomes a pill in your message.
@@ -143,7 +146,9 @@ it; every key is optional):
   "codex":  { "tui": ["my-wrapper", "codex"] },
   "updates": { "check": false },
   "cost": false,
-  "limits": false
+  "limits": false,
+  "dictation": { "model": "~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin", "language": "auto", "live": true },
+  "speech": { "voices": { "fr": "fr_FR-siwis-medium", "en": "en_US-ryan-medium" } }
 }
 ```
 
@@ -154,6 +159,41 @@ look for a new release (a release install only); `updates.feed` points it at
 another URL with GitHub's release JSON. `cost: false` hides the cost, both
 next to the context meter and under each answer (the context and tokens
 stay). `limits: false` hides the usage limits under the composer.
+
+`dictation` turns on dictation: hold Space in the composer, speak, and
+release; the text goes where you pressed Space. It records with sox's `rec`
+and transcribes on this computer with whisper.cpp's `whisper-cli` (macOS:
+`brew install sox whisper-cpp`), with the [whisper.cpp model](https://huggingface.co/ggerganov/whisper.cpp)
+`model` names. `language` is whisper's `-l` (`auto` by default, or `en`,
+`fr`…); `rec` and `whisper` name the two programs when they aren't on
+`PATH`. `live: true` shows the text, fainter, in the composer while you
+speak, with a caret as tall as your voice is loud: whisper.cpp's `whisper-server` (`server` names it when it isn't on
+`PATH`) keeps the model loaded and transcribes the recording so far about
+twice a second, and gives the final text faster. It starts with the first
+dictation and ends after 2 minutes unused. A short press still types a space. On macOS, the first recording
+asks for microphone access for Herdr Core. Not on Windows yet.
+
+`speech` turns on reading an answer aloud: ⇧⌘V reads the last answer (again:
+stop), and the speaker under an answer reads that one. The button next to Send
+turns on auto-read for that chat: each answer is read as the agent writes it,
+paragraph by paragraph, narration between tool calls included; dictating,
+sending a message or stopping the reading cuts it. A small model first rewrites the answer for the ear (`claude -p`,
+`model` `haiku` by default, with your Claude Code login): spoken sentences,
+nothing left out, code and tables told rather than read, and the answer's
+language. It speaks on this computer with [Piper](https://github.com/OHF-Voice/piper1-gpl)
+(`uv tool install --python 3.12 piper-tts`), in the voice chosen for that
+language: the voice chip under the composer lists the voices in `voicesDir`
+(`~/.local/share/piper/voices` by default: each `<voice>.onnx` with its
+`.onnx.json`, from [Piper's voices](https://huggingface.co/rhasspy/piper-voices)),
+one tab per language, and the voice you pick says a sentence and reads that
+language from then on, in every chat (`data/herdr-chat/speech.json`).
+`voices` sets one per language until you pick (`{"fr": "fr_FR-siwis-medium"}`),
+`lengthScale` slows it (`1.1`) or speeds it (`0.9`). `"engine": "say"` speaks
+with macOS's `say` instead (`voice` and `rate` are its `-v` and `-r`).
+`rewrite: false` reads the answer as it is, without its markdown. It plays
+with `afplay` (`piper`, `say`, `player` and `claude` name the programs). While
+it reads, a pill over the composer shows an equalizer moving with the voice
+and the voice's name; a click on it stops. macOS only for now (`afplay`).
 
 ## Limitations
 

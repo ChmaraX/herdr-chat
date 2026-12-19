@@ -45,6 +45,7 @@ Konsole's Ctrl+Alt+T).
 | `latest` | ⇧⌘B (`cmd-shift-b`) | Scrolls to the latest message. |
 | `focusComposer` | ⌘L (`cmd-l`) | Puts the keyboard back in the composer and closes an open picker. |
 | `newChat` | ⇧⌘N (`cmd-shift-n`) | Opens a new chat tab with the same agent in the same folder. |
+| `speak` | ⇧⌘V (`cmd-shift-v`) | Reads the last answer aloud, rewritten for the ear (README "Configuration", `speech`). Press it again to stop. None on Linux: it reads with macOS's `say`. |
 
 `steer` and `followUp` work in the composer only. In a menu Enter picks, and
 on an approval card with nothing typed it answers. Shift+Enter is always a new

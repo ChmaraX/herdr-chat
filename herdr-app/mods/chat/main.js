@@ -31,6 +31,8 @@ import { v_flex, h_flex, Popup } from "gpui-base";
 import { agents, appHome, closeOverlay, readTextFile, focused, hc, home, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
+import { PLATFORM } from "./platform.js";
+import { Speech, autoButton, voiceName } from "./speech.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
@@ -141,7 +143,9 @@ export default class HerdrChat extends View {
       // A paste still being saved has no file yet: pasteImage detaches the one that comes.
       onRemoveChip: (ch) => { if (ch.path) this.req("detach_image", { path: ch.path }).catch(() => {}); },
       skills: () => this.commandList().filter((c) => c.source === "skill").map((c) => ({ command: c.name, name: c.name.replace(/^skill:/, "") })),
+      dictation: { req: (op, opts) => this.req(op, {}, null, opts), enabled: () => this.updater.cfg?.dictation === true && !PLATFORM.win },
     });
+    this.speech = new Speech({ req: (op, args) => this.req(op, args ?? {}, null) });
     this.conn = new Connection({
       chat: this.chat,
       cwd: this.cwd ?? home(),
@@ -835,6 +839,7 @@ export default class HerdrChat extends View {
       cx.spawn(async (cx) => {
         const note = await this.updater.onWelcome(rec, this.healing?.oldPid);
         if (note) this.flash(note, cx);
+        if (this.updater.cfg?.speech === true) this.loadVoices(cx);
         this.debug.mark();
         cx.notify();
       });
@@ -868,6 +873,8 @@ export default class HerdrChat extends View {
 
   afterState(cx) {
     const s = this.store.state;
+    // A reading the host started (auto-read, a voice's sample): follow it.
+    if (s.speaking && !this.speech.active) this.speech.watch(cx);
     // A permission or questions card leaves the keyboard in the composer
     // (number keys, Enter and Esc answer while it's empty).
     this.dialog.sync(s.dialog);
@@ -1222,10 +1229,24 @@ export default class HerdrChat extends View {
         this.composer.focus();
         break;
       case "newChat": return this.newChat(cx);
+      case "speak": return this.speak(null, cx);
       default: this.log(`unknown shortcut ${a}`);
     }
     this.debug.mark();
     cx.notify();
+  }
+
+  // Auto-read on or off, for this chat: off also ends a reading.
+  toggleAutoRead(cx) {
+    const on = this.store.state.speechAuto !== true;
+    if (!on && this.speech.active) this.speech.stop(cx);
+    this.fire("set_speech_auto", { on }, cx);
+  }
+
+  // Reads answer `id` aloud (null: the last one), or stops the reading.
+  speak(id, cx) {
+    if (!this.speech.active && this.updater.cfg?.speech !== true) return this.flash('Reading aloud is off: add "speech" to herdr-chat\'s settings.json', cx);
+    this.speech.toggle(id, cx);
   }
 
   hasThinking() {
@@ -1326,6 +1347,56 @@ export default class HerdrChat extends View {
       this.closePicker(cx);
       this.fire("set_thinking", { level: it.value }, cx);
     }, { hint: keyHint("effort") }), cx);
+  }
+
+  // The Piper voices and the one each language reads with (the footer's voice chip); quiet when it fails.
+  loadVoices(cx) {
+    this.req("speech_voices", {}, cx).then((d) => {
+      this.speechVoices = d?.voices?.length ? d : null;
+      this.debug.mark();
+      cx.notify();
+    }, () => {});
+  }
+
+  // One tab per language; picking a voice makes it read that language, in every chat, and it says so.
+  openVoicePicker(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const d = await this.req("speech_voices", {}, cx);
+        const voices = d?.voices ?? [];
+        if (!voices.length) return this.flash(d?.engine === "say" ? "Voices are Piper's: set \"engine\": \"piper\" in speech" : "No Piper voice installed", cx);
+        this.speechVoices = d;
+        const langs = [...new Set(voices.map((v) => v.lang))];
+        const rows = (lang) => voices.filter((v) => v.lang === lang)
+          .map((v) => ({ value: v.id, label: v.name, detail: `${v.language} · ${v.quality} · ${v.id}`, current: this.speechVoices?.chosen?.[lang] === v.id, v }));
+        const picker = new Picker("voice", "Reading voice", rows(langs[0]), (it, cx) => {
+          this.closePicker(cx);
+          cx.spawn(async (cx) => {
+            try {
+              const r = await this.req("set_speech_voice", { voice: it.v.id }, cx);
+              this.speechVoices = { ...this.speechVoices, chosen: r?.chosen ?? this.speechVoices?.chosen };
+              this.speech.watch(cx);
+            } catch (e) {
+              this.flash(`voice: ${message(e)}`, cx);
+            }
+          });
+        }, {
+          scopes: langs.length < 2 ? null : {
+            labels: langs.map((l) => voices.find((v) => v.lang === l)?.language ?? l), index: 0,
+            onChange: (i, cx) => { picker.setItems(rows(langs[i]), {}, cx); this.debug.mark(); },
+          },
+        });
+        this.openPicker(picker, cx);
+      } catch (e) {
+        this.flash(`voices: ${message(e)}`, cx);
+      }
+    });
+  }
+
+  // The chosen voices' short names, for the footer chip: "siwis · ryan".
+  voiceLabel() {
+    const c = this.speechVoices?.chosen;
+    return c ? Object.values(c).map(voiceName).join(" · ") : null;
   }
 
   // Permission modes (capabilities.permissionModes): Ask, Accept edits, Plan… as the agent names them.
@@ -1739,6 +1810,7 @@ export default class HerdrChat extends View {
       case "chip:model": return this.openModelPicker(cx);
       case "chip:thinking": return this.openThinkingPicker(cx);
       case "chip:permission": return this.openModePicker(cx);
+      case "chip:voice": return this.openVoicePicker(cx);
       case "handoff:return": return this.returnToChat(cx);
       case "handoff:show": return this.showHandoff(cx);
       case "handoff:close": return this.closeTui(cx);
@@ -2052,6 +2124,8 @@ export default class HerdrChat extends View {
 
   close() {
     if (this.viewer || this.termbar) return;
+    this.composer?.dictation.cancel();
+    this.speech?.stop();
     owners.delete(this.uid);
     // A sub-agent's host is its parent's: closing its peek or its tab leaves it running.
     if (this.sub || this.conn.hostTerminal()?.parent) {
@@ -2170,7 +2244,8 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()],
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
-      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), chipsDrawn: this.composer.drawn, focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
+      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), chipsDrawn: this.composer.drawn, focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null, dictation: this.composer.dictation.state?.phase ?? null },
+      speech: this.speech.state ? { phase: this.speech.state.phase, id: this.speech.state.id ?? null, message: this.speech.state.message ?? null } : null,
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,
@@ -2312,6 +2387,7 @@ export default class HerdrChat extends View {
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
       modelName: (m) => this.modelName(m), showCost: this.costShown(),
+      speech: this.updater.cfg?.speech === true, speaking: this.speech.active ? this.speech.state.id : undefined, speak: (id, cx) => this.speak(id, cx),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
     };
   }
@@ -2371,7 +2447,9 @@ export default class HerdrChat extends View {
     const hintText = this.flashText?.text ?? (s.dialog ? (s.dialog.method === "permission" ? "Answer above · Esc denies" : "Answer above · Esc cancels") : working
       ? [sendKey && `${sendKey} ${s.capabilities?.steer === false ? "queues" : "steers"}`, followKey && `${followKey} after this run`, "Esc stops"].filter(Boolean).join(" · ")
       : this.composer.focused && !this.composer.value ? [sendKey && `${sendKey} sends`, "Shift+Enter new line", "/ commands", "@ files", this.peekMode && "Esc closes"].filter(Boolean).join(" · ") : null);
-    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, action: (a, cx) => this.action(a, cx) }))
+    // Next to Send: auto-read on or off (each answer read aloud as it's written).
+    const listen = this.updater.cfg?.speech === true ? autoButton(this.speech, this.store.state.speechAuto === true, t, (cx) => this.toggleAutoRead(cx)) : null;
+    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, listen, action: (a, cx) => this.action(a, cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).
@@ -2405,6 +2483,13 @@ export default class HerdrChat extends View {
       onNearTop: () => this.wantOlder(),
       thumb: alpha(t.muted, 0.35),
     });
+    // Over the gap above the composer: the reading's pill, and ↓ Latest when scrolled up.
+    const speaking = this.speech.pill(t, keyHint("speak"));
+    const latest = this.timeline.sticky ? null : h_flex().id("latest").h(26).px(11).gap(6).items_center()
+      .rounded(13).bg(t.popover).border_1().border_color(t.input).text_size(12).text_color(t.foreground).cursor_pointer().shadow_md()
+      .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.control("latest", cx))
+      .child(icon("arrow-down", 12)).child("Latest");
+    const pills = speaking || latest ? [h_flex().gap(8).items_center().children([speaking, latest].filter(Boolean))] : [];
     return this.hud(root
       // min_h: a dialog card taller than the chat gives way first (its list scrolls), and the chat keeps
       // a few lines to read (#52).
@@ -2417,11 +2502,7 @@ export default class HerdrChat extends View {
       // It shrinks to the chat's height when a dialog card is taller than that (many questions, long
       // options): the card's list scrolls (dialogs.js), and its Submit and the composer stay on screen.
       .child(div().relative().flex_shrink_1().min_h(0).flex().flex_col().pt(20).pb(6).child(this.column(bottom).min_h(0))
-        .when(!this.timeline.sticky, (e) => e.child(div().absolute().top(-14).left(0).right(0).flex().justify_center()
-          .child(h_flex().id("latest").h(26).px(11).gap(6).items_center()
-            .rounded(13).bg(t.popover).border_1().border_color(t.input).text_size(12).text_color(t.foreground).cursor_pointer().shadow_md()
-            .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.control("latest", cx))
-            .child(icon("arrow-down", 12)).child("Latest"))))));
+        .when(pills.length > 0, (e) => e.child(div().absolute().top(-14).left(0).right(0).flex().justify_center().children(pills)))));
   }
 
   // The FPS HUD (debug/fps): on top of the chat, last child of the root.

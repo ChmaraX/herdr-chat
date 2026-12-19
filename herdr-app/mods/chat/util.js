@@ -269,3 +269,12 @@ export function pill(id, label, t, { onClick, active = false, title } = {}) {
   if (title) el = el.tooltip(title);
   return el.child(label);
 }
+
+// A bright color at `deg` around the color wheel, as #rrggbb.
+export function hue(deg) {
+  const f = (n) => {
+    const k = (n + deg / 30) % 12;
+    return Math.round(255 * (0.6 - 0.32 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0");
+  };
+  return `#${f(0)}${f(8)}${f(4)}`;
+}
