@@ -8,7 +8,7 @@
   <a href="#features">features</a> · <a href="#install">install</a> · <a href="#quick-start">quick start</a> · <a href="#keys">keys</a> · <a href="#configuration">configuration</a> · <a href="#limitations">limitations</a> · <a href="CHANGELOG.md">changelog</a>
 </p>
 
-A native chat for **Pi, Claude Code, Codex, Antigravity, omp and Devin** in the
+A native chat for **Pi, Claude Code, Codex, Antigravity, omp, Devin and Rovo CLI** in the
 [Herdr](https://herdr.dev) desktop app, in place of their terminal UIs. Each
 agent is the CLI you already use, with your login, settings, extensions,
 skills and sessions. The chat only draws it.
@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
 ## Features
 
 - **One chat for every agent** - the same timeline, keys and pickers for Pi,
-  Claude Code, Codex, Antigravity, omp and Devin. Each control shows only where the agent
+  Claude Code, Codex, Antigravity, omp, Devin and Rovo CLI. Each control shows only where the agent
   supports it.
 - **Readable answers** - streaming markdown, highlighted code, Mermaid
   diagrams you can zoom, and tool cards with diffs and exit codes.
@@ -35,7 +35,7 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   switches made anywhere, the agent's own included.
 - **Usage limits** - your Claude Code or Codex subscription's windows under
   the composer (`5h 12% · week 57%`), with where they come from and when
-  each starts over in the tooltip. Pi, Antigravity, omp and Devin report
+  each starts over in the tooltip. Pi, Antigravity, omp, Devin and Rovo CLI report
   none, so they show none. They come with the agent's responses, so a new
   chat shows them after its first answer.
 - **Slash commands and skills** - your commands, prompt templates and
@@ -59,7 +59,10 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   `PATH`.
 - **Node 20** or later.
 - At least one agent on `PATH`, signed in: `pi` (1.5 or later), `claude`,
-  `codex`, `agy` (Antigravity), `omp` (oh-my-pi) or `devin` (Devin CLI).
+  `codex`, `agy` (Antigravity), `omp` (oh-my-pi), `devin` (Devin CLI) or `rovo` ([Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta)).
+  For Rovo, check that `rovo acp --help` works. If you are signed out, run `rovo login`.
+  Reopen a saved chat to continue a session. Rovo's ACP server can load a
+  session by ID but does not currently advertise the list used by `/resume`.
 - macOS, Linux or Windows. On Linux, pasting an image needs `wl-paste`
   (wl-clipboard, Wayland) or `xclip` (X11), and large images are shrunk with
   ImageMagick when it's installed (else sent as they are). On Windows, the

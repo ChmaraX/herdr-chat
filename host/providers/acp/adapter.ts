@@ -1,4 +1,4 @@
-// An agent that speaks ACP (`<agent> acp`: JSON-RPC 2.0 over stdio, one per chat): Antigravity, omp, Devin.
+// An agent that speaks ACP (`<agent> acp`: JSON-RPC 2.0 over stdio, one per chat): Antigravity, omp, Devin, Rovo CLI.
 // Uses the person's own CLI and login; streams text and thinking, tool cards, interactive permissions,
 // model/effort/mode pickers, /resume via session/list + session/load, images, and /tui. What differs per
 // agent (its name, where its sessions live, its TUI's argv, its tools) is its AcpProfile.
@@ -50,6 +50,8 @@ export type AcpProfile = {
   thinkingLevels: string[];
   /** It reports the session's spend (`usage_update.cost`). */
   cost: boolean;
+  /** Only ask for session/list when advertised. Some older ACP agents support it without saying so. */
+  requireListCapability?: boolean;
   /**
    * The files sessions live in (the chat's lock goes beside one), by id, in one look: an id with none on disk
    * isn't in the map.
@@ -127,6 +129,7 @@ export class AcpAdapter implements ProviderAdapter {
   private asks = new Map<string, PendingAsk>();
   /** Each conversation's title, from the last session/list (/resume names the chat with it). */
   private titles = new Map<string, string | null>();
+  private canListSessions = false;
 
   constructor(opts: AdapterOptions, profile: AcpProfile) {
     this.opts = opts;
@@ -365,6 +368,7 @@ export class AcpAdapter implements ProviderAdapter {
       clientInfo: { name: CLIENT_NAME, version: CLIENT_VERSION },
     }, 30_000);
 
+    this.canListSessions = !this.profile.requireListCapability || !!init?.agentCapabilities?.sessionCapabilities?.list;
     const version = str(init?.agentInfo?.version) ?? null;
     this.emit({ type: "version", version });
     // ACP's promptCapabilities: images only where the agent takes them.
@@ -670,6 +674,7 @@ export class AcpAdapter implements ProviderAdapter {
     kind: "agent",
     list: async (scope: SessionScope): Promise<SessionInfo[]> => {
       const proc = this.require();
+      if (!this.canListSessions) throw new AgentError(`${this.name} does not offer a session list over ACP. Reopen a saved chat to continue it.`);
       const params: Rec = scope === "cwd" ? { cwd: this.opts.cwd } : {};
       const res = await proc.request("session/list", params, 15_000);
       const raw = (Array.isArray(res?.sessions) ? (res.sessions as Rec[]) : []).filter((s) => typeof s?.sessionId === "string");
