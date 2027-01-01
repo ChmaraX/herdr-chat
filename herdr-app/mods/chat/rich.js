@@ -7,7 +7,7 @@
 import { div, image } from "gpui-kit";
 import { appHome } from "herdr";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { alpha, codeLine, homeRel, icon, plural, spinner } from "./util.js";
+import { alpha, codeLine, homeRel, icon, message, plural, spinner } from "./util.js";
 import { SPACE } from "./space.js";
 
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
@@ -75,8 +75,23 @@ function edges(b) {
   return { first: HEADING.test(lines[0] ?? ""), last: HEADING.test(lines[lines.length - 1] ?? "") };
 }
 
+// Draws an item's part that mounts its retained views (codeview.js). Mounting one the app has released
+// throws (seen in the second after a reload of the mod): the chat forgets this item's views, draws it
+// without them this once and makes them again. Any other error is not about the views: it goes on.
+const RELEASED = /Entity has been released/;
+export function withViews(id, c, draw) {
+  try {
+    return draw();
+  } catch (err) {
+    if (!RELEASED.test(message(err)) || !c.dropViews?.(id, err)) throw err;
+    return draw();
+  }
+}
+
 // An assistant message's body.
-export function blocks(it, c) {
+export const blocks = (it, c) => withViews(it.id, c, () => blockList(it, c));
+
+function blockList(it, c) {
   const list = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text ?? "" }];
   let prev = null;
   return v_flex().min_w(0).children(list.map((b, i) => {

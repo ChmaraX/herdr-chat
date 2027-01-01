@@ -13,7 +13,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, relTime, shortPath, skillsOf, spinner, thumbnail, typedText } from "./util.js";
-import { blocks, copyButton, diffView, markdown, outputTail, prose, textDiff } from "./rich.js";
+import { blocks, copyButton, diffView, markdown, outputTail, prose, textDiff, withViews } from "./rich.js";
 import { cardLive, defaultOpen, groupCards, groupSummary } from "./rows.js";
 import { SPACE } from "./space.js";
 
@@ -294,7 +294,7 @@ export function tool(it, c) {
     .when(it.durationMs != null && it.durationMs >= 100, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(it.durationMs))))
     .child(statusIcon(it.status, t));
   let body = null;
-  if (open) body = toolBody(it, d, c);
+  if (open) body = withViews(it.id, c, () => toolBody(it, d, c));
   else if (it.status === "running" && it.output) {
     // Running: the output's last lines, so a long command shows life.
     const lines = it.outputLines?.length ? it.outputLines.slice(-4) : asLines(it.output).slice(-4);
