@@ -1,5 +1,6 @@
-// Pure translation of ACP `session/update` notifications (Antigravity, omp, Devin) into
+// Pure translation of ACP `session/update` notifications (Antigravity, omp, Devin, OpenCode) into
 // herdr-chat NormalizedEvents, used for both live runs and `session/load` replay.
+import { isDeepStrictEqual } from "node:util";
 import type {
   AssistantBlock,
   ImageBlock,
@@ -105,12 +106,16 @@ function toolEnded(u: Rec, status: string, callId: string, name: string, args: u
   };
 }
 
+/** A tool call's raw input; undefined when it has none or an empty one. */
+function toolInput(u: Rec): unknown {
+  const raw = u.args ?? u.rawInput;
+  return raw && (typeof raw !== "object" || Object.keys(raw).length) ? raw : undefined;
+}
+
 /** A tool call's arguments: its raw input, else the file it works on (`locations`), as a read names only that. */
 function toolArgs(u: Rec): unknown {
-  const raw = u.args ?? u.rawInput;
-  if (raw && (typeof raw !== "object" || Object.keys(raw).length)) return raw;
   const path = str(u.locations?.[0]?.path);
-  return path ? { path } : raw;
+  return toolInput(u) ?? (path ? { path } : u.args ?? u.rawInput);
 }
 
 function mapPlanStatus(status: unknown): PlanStep["status"] {
@@ -304,7 +309,7 @@ export class AcpMapper {
         const meta = this.opts.toolMeta?.(u) ?? {};
         const name = meta.name ?? str(u.name) ?? prev?.name ?? str(u.title) ?? "tool";
         // An update without input keeps the call's own (its `locations` may name only a file it touched).
-        const args = prev ? (u.args ?? u.rawInput ?? prev.args) : toolArgs(u);
+        const args = prev ? (toolInput(u) ?? prev.args) : toolArgs(u);
         if (!prev) {
           this.ensureAssistant(out);
           this.closeOpenBlock(out);
@@ -313,6 +318,10 @@ export class AcpMapper {
           this.toolsSeen.set(callId, { name, args: args ?? {}, ended: false });
           out.push({ type: "tool_call", index, callId, name, args: args ?? {} });
           out.push({ type: "tool_started", callId, name, args: args ?? {} });
+        } else if (!prev.ended && !isDeepStrictEqual(args, prev.args)) {
+          // The input came after the call (OpenCode opens a call without it): the card shows it now.
+          prev.args = args;
+          out.push({ type: "tool_started", callId, name, args });
         }
         const status = str(u.status);
         const { output, images } = extractToolOutput(u);

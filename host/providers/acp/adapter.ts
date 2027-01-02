@@ -1,4 +1,4 @@
-// An agent that speaks ACP (`<agent> acp`: JSON-RPC 2.0 over stdio, one per chat): Antigravity, omp, Devin.
+// An agent that speaks ACP (`<agent> acp`: JSON-RPC 2.0 over stdio, one per chat): Antigravity, omp, Devin, OpenCode.
 // Uses the person's own CLI and login; streams text and thinking, tool cards, interactive permissions,
 // model/effort/mode pickers, /resume via session/list + session/load, images, and /tui. What differs per
 // agent (its name, where its sessions live, its TUI's argv, its tools) is its AcpProfile.
@@ -73,6 +73,10 @@ type PendingAsk = { rpcId: RequestId; optionIds: Set<string> };
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function isRec(v: unknown): v is Rec {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 function mapPermissionKind(kind: unknown): PermissionChoice["kind"] {
@@ -565,7 +569,10 @@ export class AcpAdapter implements ProviderAdapter {
       // An ask may name its call only by id (Devin): the call's card says what it is.
       const seen = str(tc.toolCallId) ? this.mapper.tool(tc.toolCallId) : undefined;
       const toolName = this.profile.toolMeta?.(tc).name ?? str(tc.name) ?? seen?.name ?? str(tc.title);
-      const toolArgs = tc.args ?? tc.rawInput ?? seen?.args;
+      // The ask's own input may be only a part, or empty (OpenCode): it goes over the call's.
+      const callArgs = seen?.args;
+      const input: unknown = tc.args ?? tc.rawInput;
+      const toolArgs = isRec(input) && isRec(callArgs) ? { ...callArgs, ...input } : input ?? callArgs;
       const ask: Ask = {
         id: askId,
         kind: "permission",
