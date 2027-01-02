@@ -73,6 +73,10 @@ export type AcpProfile = {
   sessionFolder?(data: Rec): string | undefined;
   /** The `_meta` key on a sub-agent's session (session/list) and on its updates in the parent's. */
   childKey?: string;
+  /** What the chat asks of it at `initialize`, its own way (`clientCapabilities._meta`). */
+  clientMeta?: Rec;
+  /** A notification of its own that carries a sub-agent's update: as the `session/update` of the chat's session it belongs to. */
+  childUpdate?(method: string, params: Rec): { sessionId: unknown; update: unknown } | undefined;
   /** Its chunks' `messageId` tells its messages apart. */
   messageIds?: boolean;
   /** It may go on by itself with no prompt running, and says neither that it does nor when it's done (see ownWork). */
@@ -312,10 +316,19 @@ export class AcpAdapter implements ProviderAdapter {
     this.activePrompt = false;
     this.promptGen++;
     this.aborting = false;
-    this.asks.clear();
+    this.closeAsks();
     this.ownSaid = false;
     if (this.ownClose) clearTimeout(this.ownClose.timer);
     this.ownClose = null;
+  }
+
+  /** Every open approval: answered `cancelled`, and gone from the chat. None outlives its session or an Esc. */
+  private closeAsks(): void {
+    for (const [id, open] of this.asks) {
+      this.asks.delete(id);
+      this.proc?.respond(open.rpcId, { outcome: { outcome: "cancelled" } });
+      this.emit({ type: "ask_closed", id });
+    }
   }
 
   /**
@@ -408,7 +421,7 @@ export class AcpAdapter implements ProviderAdapter {
 
     const init = await p.request("initialize", {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, ...(this.profile.clientMeta ? { _meta: this.profile.clientMeta } : {}) },
       clientInfo: { name: CLIENT_NAME, version: CLIENT_VERSION },
     }, 30_000);
 
@@ -546,8 +559,9 @@ export class AcpAdapter implements ProviderAdapter {
     return mark ? str(mark.id) ?? "" : undefined;
   }
 
-  private onNotification(method: string, params: Rec): void {
-    if (method !== "session/update") return;
+  private onNotification(method: string, sent: Rec): void {
+    const params: Rec | undefined = method === "session/update" ? sent : this.profile.childUpdate?.(method, sent);
+    if (!params) return;
     const sid = str(params.sessionId);
     if (this.sessionId && sid && sid !== this.sessionId) return;
     const u = params.update as Rec | undefined;
@@ -609,6 +623,13 @@ export class AcpAdapter implements ProviderAdapter {
 
   private onServerRequest(rpcId: RequestId, method: string, params: Rec): void {
     if (method === "session/request_permission") {
+      // A session the chat has left still works (OpenCode's sub-agents): what it asks isn't this chat's to allow.
+      const sid = str(params.sessionId);
+      if (this.sessionId && sid && sid !== this.sessionId) {
+        this.host?.log(`${this.id}: cancelled an approval of another session (${sid})`);
+        this.proc?.respond(rpcId, { outcome: { outcome: "cancelled" } });
+        return;
+      }
       const askId = `${this.id}-perm-${String(rpcId)}`;
       const tc = (params.toolCall ?? {}) as Rec;
       const options = Array.isArray(params.options) ? (params.options as Rec[]) : [];
@@ -724,11 +745,7 @@ export class AcpAdapter implements ProviderAdapter {
   abort(): void {
     if (!this.proc || this.proc.exited || !this.sessionId) return;
     this.aborting = true;
-    for (const [id, open] of this.asks) {
-      this.asks.delete(id);
-      this.proc.respond(open.rpcId, { outcome: { outcome: "cancelled" } });
-      this.emit({ type: "ask_closed", id });
-    }
+    this.closeAsks();
     this.proc.notify("session/cancel", { sessionId: this.sessionId });
   }
 
@@ -825,7 +842,13 @@ export class AcpAdapter implements ProviderAdapter {
         opt.currentValue = id;
       }
     }
-    await proc.request("session/set_model", { sessionId, modelId: id }, 15_000);
+    try {
+      await proc.request("session/set_model", { sessionId, modelId: id }, 15_000);
+    } catch (e) {
+      // An agent with only the model option (OpenCode), and not this one in it.
+      if (opt && !offers(id) && e instanceof AcpRpcError && e.code === -32601) throw new AgentError(`${this.name} has no model ${provider}/${modelId}. /model lists the ones it has.`);
+      throw e;
+    }
     this.currentModelId = id;
     this.emitConfigState();
   }

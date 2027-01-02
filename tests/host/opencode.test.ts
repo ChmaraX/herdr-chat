@@ -3,7 +3,7 @@
 // stay inside it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Host, idle, sleep, strip, ROOT } from "./harness.ts";
 import { lockPath } from "../../host/registry.ts";
@@ -19,10 +19,20 @@ const own = (c: any) => c.items.filter((i: any) => i.kind === "notice" && /worki
 
 async function start(name: string): Promise<Host> {
   const h = new Host({ name, provider: "opencode", agent: FAKE_OPENCODE });
-  h.opts.env = { HOME: join(h.dir, "home"), XDG_DATA_HOME: "" };
+  h.opts.env = { HOME: join(h.dir, "home"), XDG_DATA_HOME: "", FAKE_OPENCODE_LOG: join(h.dir, "opencode-rpc.jsonl") };
   await h.start();
   await h.client.waitFor(idle, 10_000);
   return h;
+}
+
+/** How the host answered each approval, in order: the option, or "cancelled". Waits for `count` of them. */
+async function outcomes(h: Host, count: number): Promise<string[]> {
+  for (let i = 0; ; i++) {
+    const sent = readFileSync(h.opts.env!.FAKE_OPENCODE_LOG!, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const out = sent.filter((m) => m.result?.outcome).map((m) => m.result.outcome.optionId ?? m.result.outcome.outcome);
+    if (out.length >= count || i === 60) return out;
+    await sleep(50);
+  }
 }
 
 /** Sends a prompt, answers its approval (when `choice` is given), and returns what the approval showed and the call's card. */
@@ -107,6 +117,8 @@ test("opencode: model (picked, and typed by its own id), effort and mode change;
     await c.req("set_model", { model: "fake/fast" }); // /model fake/fast
     await c.waitFor((x: any) => x.state.model?.id === "fake/fast", 3000, "typed");
     assert.deepEqual(c.state.capabilities.thinkingLevels, ["low", "high", "default"]);
+    await assert.rejects(c.req("set_model", { model: "fake/nope" }), /OpenCode has no model fake\/nope/);
+    assert.equal(c.state.model?.id, "fake/fast", "an unknown model changes nothing");
     await c.req("set_thinking", { level: "high" });
     await c.waitFor((x: any) => x.state.thinking === "high", 3000, "effort");
     assert.deepEqual(c.state.capabilities.permissionModes.map((m: any) => m.id), ["build", "plan"]);
@@ -165,6 +177,50 @@ test("opencode: a sub-agent's shell that outlives the turn: under the sub-agent'
   }
 });
 
+test("opencode: a sub-agent's shell rejected after the turn: its card ends, with no prompt to bring the news", async () => {
+  const h = await start("opencode-kid-rejected");
+  try {
+    const c = h.client;
+    await c.req("send", { text: "kid" });
+    await c.waitFor((x: any) => idle(x) && asked(x) && answers(x).includes("It is testing."), 5000, "asked, and the turn ended");
+    await c.req("dialog_answer", { dialog: c.state.dialog.id, choice: "reject" });
+    await c.waitFor((x: any) => tools(x)[1].status === "declined", 3000, "the card ended");
+    await c.waitFor((x: any) => answers(x).includes("Back."), 3000, "OpenCode goes on");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("opencode: an approval never crosses into another session: asked by the one left, or open when it is left, it is cancelled and not shown", async () => {
+  const h = await start("opencode-other-session");
+  try {
+    const c = h.client;
+    await c.req("send", { text: "asker" });
+    await c.waitFor((x: any) => idle(x) && answers(x).includes("It is off."), 5000, "the turn ended");
+    const first = c.state.sessionFile as string;
+    await c.req("new_session"); // the old session's sub-agent asks now
+    assert.deepEqual(await outcomes(h, 1), ["cancelled"], "answered without the person");
+    assert.equal(c.state.dialog, null);
+    assert.equal(c.items.length, 0, "the new chat is empty");
+
+    await c.req("send", { text: "kid" });
+    await c.waitFor((x: any) => idle(x) && asked(x), 5000, "an approval open in this one");
+    await c.req("switch_session", { path: first });
+    await c.waitFor((x: any) => answers(x).includes("It is off.") && !x.state.dialog, 5000, "gone with its session");
+    assert.deepEqual(await outcomes(h, 2), ["cancelled", "cancelled"]);
+
+    await c.req("send", { text: "kid" });
+    await c.waitFor((x: any) => idle(x) && asked(x), 5000, "its own approval still shows");
+    await c.req("new_session");
+    await c.waitFor((x: any) => !x.state.dialog && !x.items.length, 5000, "gone on /new too");
+    assert.deepEqual(await outcomes(h, 3), ["cancelled", "cancelled", "cancelled"]);
+    assert.deepEqual(errors(c), []);
+    h.artifact("opencode-other-session");
+  } finally {
+    await h.stop();
+  }
+});
+
 test("opencode: /new while it writes by itself: nothing of the old session gets into the new chat", async () => {
   const h = await start("opencode-new");
   try {
@@ -181,13 +237,17 @@ test("opencode: /new while it writes by itself: nothing of the old session gets 
   }
 });
 
-test("opencode: a compaction says it began, and why it failed", async () => {
+test("opencode: a compaction says it began, and that it worked or why it failed", async () => {
   const h = await start("opencode-compact");
   try {
     const c = h.client;
     await c.req("send", { text: "/compact" });
     await c.waitFor((x: any) => idle(x) && errors(x).length > 0, 5000, "the failure");
-    assert.deepEqual(c.items.filter((i: any) => i.source === "compaction").map((i: any) => i.text), ["Compacting the conversation…", "Compaction failed: Compaction summary did not match the required template"]);
+    const said = () => c.items.filter((i: any) => i.source === "compaction").map((i: any) => i.text);
+    assert.deepEqual(said(), ["Compacting the conversation…", "Compaction failed: Compaction summary did not match the required template"]);
+    await c.req("send", { text: "/compact works" });
+    await c.waitFor((x: any) => idle(x) && said().length === 4, 5000, "the one that works");
+    assert.deepEqual(said().slice(2), ["Compacting the conversation…", "Compacted the conversation."]);
   } finally {
     await h.stop();
   }

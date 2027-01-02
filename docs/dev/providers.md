@@ -30,11 +30,15 @@ An agent that speaks ACP is a profile of the one ACP adapter (`AcpProfile` in `a
 where its sessions live, its TUI's argv, its tools, whether it reports cost, and its own hooks: what it says in tool
 calls its own way (`toolMeta`: its name for the tool, a declined call, a shell's exit code, a to-do list, a sub-agent's session), a rewrite of its reply text as it streams (`replyText`:
 Devin's `<ref_file/>` tags as links), and the load error that means another process has the session
-(`sessionBusy`) or that it belongs to another folder (`sessionFolder`). Four more are OpenCode's only: what it says of a compaction (`compaction`), the mark of a
-sub-agent's session and updates (`childKey`; its tool calls nest under the call that started it, its text is left out), message ids that tell its messages apart (`messageIds`), and work it
+(`sessionBusy`) or that it belongs to another folder (`sessionFolder`). The rest are OpenCode's only: what it says of a compaction (`compaction`), the mark of a
+sub-agent's session and updates (`childKey`; its tool calls nest under the call that started it, its text is left out), the capability that asks for
+those updates past the end of the turn (`clientMeta`) and the notification they then come in (`childUpdate`), message ids that tell its messages apart (`messageIds`), and work it
 goes on with by itself (`worksUnprompted`). It never says that such work is over, so it isn't a run to the core: the
 chat says once that OpenCode works on its own, and closes the message after 3 s of quiet (later text is the next
-message). The phase stays idle, and Esc doesn't reach it: `session/cancel` stops only a prompt. What ACP says is read the ACP way
+message). The phase stays idle, and Esc doesn't reach it: `session/cancel` stops only a prompt. (`session/close`
+then `session/resume` does stop it, but OpenCode then sends nothing of its own until the next prompt, so what a background
+shell still brings would be lost.) An approval of a session the chat has left is answered `cancelled`, and so is one open
+when it leaves; one that names no session is the chat's. What ACP says is read the ACP way
 for all of them: a config option is found by its id or its category (`model`, `thought_level`, `mode`) and set
 by the agent's own id for it, and commands an agent sends after its session opened reach the menu
 (`commands_changed`).

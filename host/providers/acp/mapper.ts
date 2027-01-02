@@ -20,8 +20,8 @@ export type TextFilter = { push(text: string): string; flush(): string };
 /** What an agent says in a tool call its own way (its `_meta`, its native result): its name for the tool, a call the person declined, a shell's exit code, the to-do list the call set (entries as ACP's `plan`), the sub-agent's session it started. */
 export type ToolMeta = (u: Rec) => { name?: string; declined?: boolean; exitCode?: number; plan?: unknown[]; childSession?: string };
 
-/** What a `session_info_update` says of a compaction its own way: it began, or why it failed. */
-export type CompactionMeta = (u: Rec) => { failed?: string } | undefined;
+/** What a `session_info_update` says of a compaction its own way: it began, it's done, or why it failed. */
+export type CompactionMeta = (u: Rec) => "started" | "done" | { failed: string } | undefined;
 
 /** `messageIds`: a chunk with another `messageId` starts a message of its own. */
 export type MapperOptions = { toolMeta?: ToolMeta; compaction?: CompactionMeta; replyText?: () => TextFilter; messageIds?: boolean };
@@ -386,10 +386,10 @@ export class AcpMapper {
       case "session_info_update": {
         const title = str(u.title);
         if (title) out.push({ type: "session", name: title });
-        // Notices, not the core's compaction phase: how one that worked ends isn't known, and the phase would stay.
+        // Notices, not the core's compaction phase: it runs inside a prompt, and a replay has only how it ended.
         const c = this.opts.compaction?.(u);
-        if (c?.failed !== undefined) out.push({ type: "notice", level: "error", source: "compaction", text: `Compaction failed: ${c.failed}` });
-        else if (c) out.push({ type: "notice", level: "info", source: "compaction", text: "Compacting the conversation…" });
+        if (typeof c === "object") out.push({ type: "notice", level: "error", source: "compaction", text: `Compaction failed: ${c.failed}` });
+        else if (c) out.push({ type: "notice", level: "info", source: "compaction", text: c === "done" ? "Compacted the conversation." : "Compacting the conversation…" });
         break;
       }
 
