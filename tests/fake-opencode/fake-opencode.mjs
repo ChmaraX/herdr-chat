@@ -21,7 +21,8 @@
 //   "v1"           version 1's bash and edit      "subagent"    one in the background; its "Done." comes with the reply
 //   "kid"          a sub-agent whose shell asks for approval and outlives the turn; "finish" ends that shell
 //   "asker"        a sub-agent that asks for approval only once the chat has gone on to a new session
-//   "overwrite"    a write over an existing file  "/compact"    a compaction that fails; "/compact works": one that doesn't
+//   "overwrite"    a write over an existing file  "/compact"    a compaction that fails; "/compact works": one that doesn't;
+//                  "/compact hangs": one that goes on until session/cancel (not in the recordings)
 //   "chatty"       goes on writing by itself until session/new, which then takes 200 ms
 //   "background"   a shell whose end wakes OpenCode: text, a long pause, more text
 //   anything else: a text reply "Echo: <prompt>"
@@ -50,6 +51,7 @@ let finishKid = null; // ends the "kid" sub-agent's shell
 let askLater = null; // the "asker" sub-agent's approval
 let childUpdates = false; // the client asked for them
 let turn = null; // the running prompt's request id
+let cancel = () => {}; // what session/cancel ends
 let chatty = false;
 const pending = new Map();
 const request = (method, params) => new Promise((resolve) => {
@@ -194,7 +196,13 @@ async function runPrompt(id, prompt) {
     case "subagent": {
       const kid = await subagent(id, "Look around");
       kid.update({ sessionUpdate: "agent_thought_chunk", messageId: "msg_kid:reasoning:0", content: { type: "text", text: "kid-thought" } });
-      kid.update(chunk("msg_kid", "KID-TEXT"));
+      kid.update(chunk("msg_kid", "KID-"));
+      kid.update(chunk("msg_kid", "TEXT"));
+      const todos = [{ content: "Look", status: "completed" }, { content: "Tell", status: "pending" }];
+      const todo = { toolCallId: `kid:call_${++n}`, locations: [] };
+      kid.update({ sessionUpdate: "tool_call", ...todo, name: "todowrite", title: "Look around: todowrite", kind: "other", status: "pending", rawInput: {} });
+      kid.update({ sessionUpdate: "tool_call_update", ...todo, status: "completed", content: [text("Todos updated")], rawOutput: { metadata: { todos, truncated: false } } });
+      kid.update(chunk("msg_kid2", "KID-END"));
       kid.status("completed");
       say(id, "The ", "child is off.");
       after = () => say(id, "Done.");
@@ -219,8 +227,17 @@ async function runPrompt(id, prompt) {
         metadata: { files: [{ file: "a.txt", patch: patchOf("a.txt", "@@ -1,3 +1,2 @@\n one\n-two\n-three\n+2\n"), status: "modified", additions: 1, deletions: 2 }] } });
       break;
     case "/compact": {
-      const compaction = (c) => update(id, { sessionUpdate: "session_info_update", _meta: { "opencode/compaction": { messageId: "msg_c", reason: "manual", ...c } } });
+      const compaction = (c) => {
+        const u = { sessionUpdate: "session_info_update", _meta: { "opencode/compaction": { messageId: "msg_c", reason: "manual", ...c } } };
+        update(id, u);
+        if (c.status !== "started") s.updates.push(u); // a replay has only how it ended
+        save();
+      };
       compaction({ status: "started" });
+      if (rest[0] === "hangs") {
+        await new Promise((r) => (cancel = r));
+        return { stopReason: "cancelled" };
+      }
       if (rest[0] === "works") compaction({ status: "completed" });
       else compaction({ status: "failed", error: { type: "compaction.failed", message: "Compaction summary did not match the required template" } });
       return { stopReason: "end_turn" };
@@ -278,11 +295,17 @@ async function handle(m) {
       for (const u of s.updates) update(p.sessionId, u);
       return reply(sessionResult());
     }
-    case "session/list":
-      return reply({ sessions: [...sessions].filter(([, s]) => !p.cwd || s.cwd === p.cwd).map(([sessionId, s]) => ({
+    case "session/cancel":
+      return cancel();
+    case "session/list": {
+      // Pages of two; every page with a session in it names a next one.
+      const from = Number(p.cursor ?? 0);
+      const page = [...sessions].filter(([, s]) => !p.cwd || s.cwd === p.cwd).slice(from, from + 2);
+      return reply({ ...(page.length ? { nextCursor: String(from + 2) } : {}), sessions: page.map(([sessionId, s]) => ({
         sessionId, cwd: s.cwd, title: s.title ?? "New session", updatedAt: new Date().toISOString(),
         ...(s.parent ? { _meta: { [CHILD]: { id: sessionId, parentID: s.parent, title: s.title } } } : {}),
       })) });
+    }
     case "session/prompt": {
       turn = m.id;
       const { stopReason, after } = await runPrompt(p.sessionId, p.prompt.map((b) => b.text ?? "").join(""));

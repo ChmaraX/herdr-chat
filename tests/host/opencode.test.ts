@@ -14,7 +14,7 @@ if (process.platform !== "win32") chmodSync(FAKE_OPENCODE, 0o755);
 const errors = (c: any) => c.items.filter((i: any) => i.kind === "notice" && i.level === "error").map((i: any) => i.text);
 const asked = (x: any) => x.state.dialog?.method === "permission";
 const tools = (c: any) => c.items.filter((i: any) => i.kind === "tool");
-const answers = (c: any) => c.items.filter((i: any) => i.kind === "assistant" && i.text).map((i: any) => i.text);
+const answers = (c: any) => c.items.filter((i: any) => i.kind === "assistant" && i.text && !i.parent).map((i: any) => i.text);
 const own = (c: any) => c.items.filter((i: any) => i.kind === "notice" && /working on its own/.test(i.text));
 
 async function start(name: string): Promise<Host> {
@@ -133,14 +133,17 @@ test("opencode: model (picked, and typed by its own id), effort and mode change;
   }
 });
 
-test("opencode: a sub-agent's words stay out of the answer, and what OpenCode says by itself right after the turn is a message of its own", async () => {
+test("opencode: a sub-agent's words and to-do list are under its card, not in the answer, and what OpenCode says by itself right after the turn is a message of its own", async () => {
   const h = await start("opencode-subagent");
   try {
     const c = h.client;
     await c.req("send", { text: "subagent" });
     await c.waitFor((x: any) => idle(x) && answers(x).includes("Done."), 5000, "the late message");
     assert.deepEqual(answers(c), ["The child is off.", "Done."]);
-    assert.ok(!JSON.stringify(c.items).includes("kid-thought"));
+    const nested = c.items.filter((i: any) => i.parent === tools(c)[0].id);
+    assert.deepEqual(nested.filter((i: any) => i.text).map((i: any) => [i.kind, i.text]), [["thinking", "kid-thought"], ["assistant", "KID-TEXT"], ["assistant", "KID-END"]]);
+    assert.match(JSON.stringify(nested.filter((i: any) => i.kind === "plan")), /Look.*completed.*Tell.*pending/);
+    assert.equal(strip(c), null, "the sub-agent's list isn't the chat's");
     const first = c.state.sessionFile as string;
     await c.req("new_session");
     await c.waitFor((x: any) => idle(x) && !tools(x).length, 5000, "new session");
@@ -237,17 +240,31 @@ test("opencode: /new while it writes by itself: nothing of the old session gets 
   }
 });
 
-test("opencode: a compaction says it began, and that it worked or why it failed", async () => {
+test("opencode: a compaction is one line that ends with how it went, also on Esc and after /resume", async () => {
   const h = await start("opencode-compact");
   try {
     const c = h.client;
     await c.req("send", { text: "/compact" });
     await c.waitFor((x: any) => idle(x) && errors(x).length > 0, 5000, "the failure");
     const said = () => c.items.filter((i: any) => i.source === "compaction").map((i: any) => i.text);
-    assert.deepEqual(said(), ["Compacting the conversation…", "Compaction failed: Compaction summary did not match the required template"]);
+    const ended = ["Compaction failed: Compaction summary did not match the required template", "Compacted the conversation."];
+    assert.deepEqual(said(), ended.slice(0, 1));
     await c.req("send", { text: "/compact works" });
-    await c.waitFor((x: any) => idle(x) && said().length === 4, 5000, "the one that works");
-    assert.deepEqual(said().slice(2), ["Compacting the conversation…", "Compacted the conversation."]);
+    await c.waitFor((x: any) => idle(x) && said().length === 2, 5000, "the one that works");
+    assert.deepEqual(said(), ended);
+
+    await c.req("send", { text: "/compact hangs" });
+    await c.waitFor((x: any) => x.state.phase === "compacting", 5000, "compacting");
+    await c.req("abort");
+    await c.waitFor(idle, 5000, "Esc ends it");
+    assert.deepEqual(said(), [...ended, "Compaction cancelled."]);
+
+    const first = c.state.sessionFile as string;
+    await c.req("new_session");
+    await c.waitFor((x: any) => idle(x) && !x.items.length, 5000, "new session");
+    await c.req("switch_session", { path: first });
+    await c.waitFor((x: any) => idle(x) && said().length > 0, 5000, "history");
+    assert.deepEqual(said(), ended);
   } finally {
     await h.stop();
   }
@@ -297,6 +314,7 @@ test("opencode: the session is locked beside OpenCode's data; /resume lists no s
       list = await c.req("sessions", { scope: "all" });
     }
     const paths = list.sessions.map((s: any) => s.path);
+    assert.ok(paths.includes(join(dir, "ses_elsewhere")) && paths.includes(c.state.sessionFile ?? join(dir, "ses_fake3")), `every page: ${JSON.stringify(paths)}`);
     assert.ok(paths.includes(first) && !paths.some((p: string) => p.includes("ses_child")), JSON.stringify(paths));
 
     await assert.rejects(c.req("switch_session", { path: join(dir, "ses_elsewhere") }), /belongs to \/somewhere\/else: open a chat in that folder/);

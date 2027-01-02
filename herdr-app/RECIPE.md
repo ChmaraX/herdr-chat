@@ -30,7 +30,8 @@ Tell the person first what it does:
   `~/.local/share/herdr-chat/<version>`, with a `current` link to it (a
   directory junction on Windows);
 - needs macOS, Linux or Windows (with Git Bash), Herdr 0.1.12 or later with `hc` on `PATH`, Node 20 or
-  later, and at least one agent on `PATH`: `pi`, `claude` or `codex`. A
+  later, and at least one agent on `PATH`: `pi`, `claude`, `codex`, `agy`,
+  `omp`, `devin` or `opencode`. A
   Herdr newer than the tested 0.1.14 gets a warning; an older one than
   0.1.12 is refused;
 - adds the mods `chat`, `new-chat`, `chat-agents` and `chat-menu`;
@@ -41,9 +42,12 @@ Tell the person first what it does:
 - binds ⌘I to the launcher (⌘J A when ⌘I is taken; Ctrl+Alt+Shift+P on
   Linux and Windows). It never replaces a key
   of the person's unless they asked for that key;
-- writes the `hc` templates `pi-chat`, `claude-chat` and `codex-chat`, and a
+- writes an `hc` template for each agent it finds (`pi-chat`, `claude-chat`,
+  `codex-chat`, `agy-chat`, `omp-chat`, `devin-chat`, `opencode-chat`), and a
   short marked note in each installed agent's instruction file
-  (`~/.pi/agent/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`)
+  (`~/.pi/agent/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
+  `~/.omp/agent/AGENTS.md`; `~/.config/opencode/AGENTS.md` only if that file is
+  already there; none for Antigravity and Devin)
   asking it to start sub-agents as chats (`--no-subagents` skips both);
 - installs a Pi extension, `~/.pi/agent/extensions/herdr-chat-lock.ts`. It
   keeps a Pi TUI from writing a session a chat has open.

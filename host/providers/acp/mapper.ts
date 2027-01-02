@@ -153,6 +153,10 @@ export class AcpMapper {
   private toolsSeen = new Map<string, SeenTool>();
   /** A sub-agent's session → the call that started it. */
   private childCalls = new Map<string, string>();
+  /** What a sub-agent is writing, by its session: shown once it's whole, as a message under the sub-agent's card. */
+  private childTexts = new Map<string, { id: string | undefined; blocks: { type: "text" | "thinking"; text: string }[] }>();
+  /** A compaction the core was told of has not ended yet. */
+  private compacting = false;
   private pendingUser: { text: string; images: ImageBlock[] } | null = null;
   private turnStartAt: number | null = null;
 
@@ -180,7 +184,11 @@ export class AcpMapper {
     this.openBlock = null;
     this.blocks = [];
     for (const [id, t] of this.toolsSeen) if (!keepRunning || t.ended) this.toolsSeen.delete(id);
-    if (!keepRunning) this.childCalls.clear();
+    if (!keepRunning) {
+      this.childCalls.clear();
+      this.childTexts.clear();
+    }
+    this.compacting = false;
     this.pendingUser = null;
     this.turnStartAt = null;
   }
@@ -264,6 +272,32 @@ export class AcpMapper {
     return out;
   }
 
+  private childChunk(child: string, type: "text" | "thinking", text: string, id: string | undefined): NormalizedEvent[] {
+    const before = this.childTexts.get(child);
+    const out = before && id !== before.id ? this.closeChild(child) : [];
+    const t = this.childTexts.get(child) ?? { id, blocks: [] };
+    this.childTexts.set(child, t);
+    const last = t.blocks.at(-1);
+    if (last?.type === type) last.text += text;
+    else t.blocks.push({ type, text });
+    return out;
+  }
+
+  /** A sub-agent's message is whole: it wrote another, called a tool, or is done. */
+  closeChild(child: string): NormalizedEvent[] {
+    const t = this.childTexts.get(child);
+    const parent = this.childCalls.get(child);
+    this.childTexts.delete(child);
+    return t && parent ? [{ type: "assistant_end", content: t.blocks, parent }] : [];
+  }
+
+  /** The run is over with its compaction still open (Esc): the core would stay in it. */
+  endCompaction(): NormalizedEvent[] {
+    if (!this.compacting) return [];
+    this.compacting = false;
+    return [{ type: "compaction", phase: "end", outcome: "aborted" }];
+  }
+
   /** A tool call's card. A sub-agent's isn't part of the message being written: it goes under the sub-agent's own. */
   private openTool(out: NormalizedEvent[], callId: string, name: string, args: unknown, opts: UpdateOptions): SeenTool {
     const nested = opts.child !== undefined;
@@ -271,7 +305,7 @@ export class AcpMapper {
     const p = parent ? { parent } : {};
     const tool: SeenTool = { name, args, ended: false, background: nested || opts.own === true, ...p };
     this.toolsSeen.set(callId, tool);
-    if (nested) out.push({ type: "tool_call", callId, name, args, ...p });
+    if (nested) out.push(...this.closeChild(opts.child!), { type: "tool_call", callId, name, args, ...p });
     else {
       this.ensureAssistant(out);
       this.closeOpenBlock(out);
@@ -313,6 +347,10 @@ export class AcpMapper {
         if (!raw) break;
         // A thought's id is its message's with a suffix ("msg_1:reasoning:0").
         const id = this.opts.messageIds ? str(u.messageId)?.split(":")[0] : undefined;
+        if (opts.child !== undefined) {
+          out.push(...this.childChunk(opts.child, blockKind, raw, id));
+          break;
+        }
         if (id && this.messageId && id !== this.messageId) out.push(...this.finishTurn({ stopReason: "stop", model: opts.model }));
         if (id) this.messageId = id;
         this.ensureAssistant(out);
@@ -370,8 +408,9 @@ export class AcpMapper {
           if (tool.ended) break;
           tool.ended = true;
           out.push({ ...toolEnded(u, status, callId, name, args, { output, images }, meta), ...p });
-          // A sub-agent's to-do list isn't the chat's.
+          // A sub-agent's to-do list isn't the chat's: it's a card under the sub-agent's.
           if (meta.plan && opts.child === undefined) out.push({ type: "plan", steps: planSteps(meta.plan) });
+          else if (meta.plan && tool.parent) out.push({ type: "subagent_plan", key: `todos:${tool.parent}`, parent: tool.parent, steps: planSteps(meta.plan) });
         } else if (output) {
           out.push({ type: "tool_progress", callId, name, args, output, ...p });
         }
@@ -386,9 +425,16 @@ export class AcpMapper {
       case "session_info_update": {
         const title = str(u.title);
         if (title) out.push({ type: "session", name: title });
-        // Notices, not the core's compaction phase: it runs inside a prompt, and a replay has only how it ended.
         const c = this.opts.compaction?.(u);
-        if (typeof c === "object") out.push({ type: "notice", level: "error", source: "compaction", text: `Compaction failed: ${c.failed}` });
+        if (c === "started" && !opts.replay && !opts.own) {
+          this.compacting = true;
+          out.push({ type: "compaction", phase: "start", reason: "manual" });
+        } else if (c && this.compacting) {
+          this.compacting = false;
+          out.push({ type: "compaction", phase: "end", ...(typeof c === "object" ? { outcome: "failed", error: c.failed } : { outcome: "done" }) });
+        }
+        // A replay has only how it ended; with no prompt running, nothing would end the core's phase if the agent doesn't.
+        else if (typeof c === "object") out.push({ type: "notice", level: "error", source: "compaction", text: `Compaction failed: ${c.failed}` });
         else if (c) out.push({ type: "notice", level: "info", source: "compaction", text: c === "done" ? "Compacted the conversation." : "Compacting the conversation…" });
         break;
       }

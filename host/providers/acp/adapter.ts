@@ -75,8 +75,8 @@ export type AcpProfile = {
   childKey?: string;
   /** What the chat asks of it at `initialize`, its own way (`clientCapabilities._meta`). */
   clientMeta?: Rec;
-  /** A notification of its own that carries a sub-agent's update: as the `session/update` of the chat's session it belongs to. */
-  childUpdate?(method: string, params: Rec): { sessionId: unknown; update: unknown } | undefined;
+  /** A notification of its own about a sub-agent: its update, as the `session/update` of the chat's session it belongs to, or `ended`, the sub-agent's session that is done. */
+  childUpdate?(method: string, params: Rec): { sessionId: unknown; update?: unknown; ended?: string } | undefined;
   /** Its chunks' `messageId` tells its messages apart. */
   messageIds?: boolean;
   /** It may go on by itself with no prompt running, and says neither that it does nor when it's done (see ownWork). */
@@ -307,6 +307,7 @@ export class AcpAdapter implements ProviderAdapter {
   private dropRun(): void {
     if (!this.activePrompt) return;
     this.emitAll(this.mapper.finishTurn({ stopReason: "aborted", model: this.modelRef() }));
+    this.emitAll(this.mapper.endCompaction());
     this.emit({ type: "turn_end" });
     this.emit({ type: "run_settled", aborted: true });
     this.resetRunState();
@@ -564,6 +565,7 @@ export class AcpAdapter implements ProviderAdapter {
     if (!params) return;
     const sid = str(params.sessionId);
     if (this.sessionId && sid && sid !== this.sessionId) return;
+    if (typeof params.ended === "string") return this.emitAll(this.mapper.closeChild(params.ended));
     const u = params.update as Rec | undefined;
     if (!u || typeof u !== "object") return;
     const kind = str(u.sessionUpdate);
@@ -606,8 +608,6 @@ export class AcpAdapter implements ProviderAdapter {
     if (kind === "current_mode_update") this.setModeCache(str(u.currentModeId));
     const replay = this.replayBuffer !== null;
     const child = this.childOf(u, params);
-    // A sub-agent's own words aren't the answer's; its tool cards show, under its own.
-    if (child !== undefined && (kind === "agent_message_chunk" || kind === "agent_thought_chunk")) return;
     const own = this.profile.worksUnprompted === true && !this.activePrompt && !replay;
     if (own && WORK.has(kind)) this.ownWork();
     const evs = this.mapper.onUpdate(u, { replay, model: this.modelRef(), child, own });
@@ -732,6 +732,7 @@ export class AcpAdapter implements ProviderAdapter {
       ...(end.usage ? { usage: end.usage } : {}),
       ...(!aborted && end.error ? { error: end.error } : {}),
     }));
+    this.emitAll(this.mapper.endCompaction());
     this.emit({ type: "turn_end" });
     const running = this.mapper.runningInBackground();
     this.emit({ type: "run_settled", aborted, ...(running.length ? { running } : {}) });
@@ -759,10 +760,8 @@ export class AcpAdapter implements ProviderAdapter {
     kind: "agent",
     list: async (scope: SessionScope): Promise<SessionInfo[]> => {
       const proc = this.require();
-      const params: Rec = scope === "cwd" ? { cwd: this.opts.cwd } : {};
-      const res = await proc.request("session/list", params, 15_000);
       const key = this.profile.childKey;
-      const raw = (Array.isArray(res?.sessions) ? (res.sessions as Rec[]) : [])
+      const raw = (await this.listSessions(proc, scope === "cwd" ? { cwd: this.opts.cwd } : {}))
         .filter((s) => typeof s?.sessionId === "string" && !(key && s._meta?.[key]));
       const files = this.profile.sessionFiles(raw.map((s) => s.sessionId));
       return raw
@@ -782,6 +781,28 @@ export class AcpAdapter implements ProviderAdapter {
         });
     },
   };
+
+  /** Every page of session/list. A later page that fails leaves the ones before it. */
+  private async listSessions(proc: AcpProcess, params: Rec): Promise<Rec[]> {
+    const out: Rec[] = [];
+    const seen = new Set<string>(); // cursors asked for: one repeated ends the walk
+    for (let cursor: string | undefined; ; ) {
+      let res: Rec | null;
+      try {
+        res = await proc.request("session/list", { ...params, ...(cursor ? { cursor } : {}) }, 15_000);
+      } catch (e) {
+        if (!cursor) throw e;
+        this.host?.log(`session/list, a later page: ${errText(e)}`);
+        return out;
+      }
+      const page = Array.isArray(res?.sessions) ? (res.sessions as Rec[]) : [];
+      out.push(...page);
+      cursor = str(res?.nextCursor);
+      // OpenCode's last page has a cursor too: the one after it is empty.
+      if (!cursor || !page.length || seen.has(cursor)) return out;
+      seen.add(cursor);
+    }
+  }
 
   async listModels(): Promise<AgentModel[]> {
     const opt = this.configOpt("model");

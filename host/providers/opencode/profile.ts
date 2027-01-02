@@ -51,8 +51,12 @@ export const OPENCODE_PROFILE: AcpProfile = {
   sessionFolder: (data) => str(data.directory),
   childKey: "opencode/child-session",
   clientMeta: { "opencode/child-session-updates": true },
-  childUpdate: (method, p) =>
-    method === "opencode/session/child_update" && p.type === "update" ? { sessionId: p.rootSessionId, update: p.update } : undefined,
+  childUpdate: (method, p) => {
+    if (method !== "opencode/session/child_update") return undefined;
+    if (p.type === "update") return { sessionId: p.rootSessionId, update: p.update };
+    const ended = p.type === "status" && ["completed", "failed", "interrupted"].includes(p.status);
+    return ended ? { sessionId: p.rootSessionId, ended: str(p.childSessionId) } : undefined;
+  },
   messageIds: true,
   worksUnprompted: true,
 };
