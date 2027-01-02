@@ -839,7 +839,9 @@ export default class HerdrChat extends View {
         cx.notify();
       });
     } else if (rec.t === "snapshot") {
+      const held = this.store.get(this.timeline.held);
       this.store.snapshot(rec);
+      if (held) this.timeline.reloaded(held, this.store.items);
       this.loadedAt = Date.now();
       if (!this.cwd) this.cwd = this.store.state.cwd;
       this.full.clear();

@@ -82,6 +82,17 @@ export class Timeline {
     if (this.fills(items, i)) this.followed = items[i].id;
   }
 
+  // A snapshot replaced the items. `reply`: the held reply's item as it was. A restarted host gives it
+  // another id (and its id to another item), so it's found by its text; gone (another session): the bottom.
+  reloaded(reply, items) {
+    const same = items.find((it) => it.id === reply.id && it.kind === "assistant" && it.text.startsWith(reply.text))
+      ?? items.find((it) => it.kind === "assistant" && it.text === reply.text);
+    this.held = same?.id ?? null;
+    this.sticky = !same;
+    const h = this.heights.get(reply.id);
+    if (same && h !== undefined) this.heights.set(same.id, h); // the same text: as tall as it was
+  }
+
   // The index of the streaming reply to hold once it fills the view, else -1.
   replyAt(items) {
     for (let i = items.length - 1; i >= 0; i--) {
@@ -100,7 +111,7 @@ export class Timeline {
   }
 
   // Starts, keeps or ends the hold for this layout. It ends by itself when its reply is gone
-  // (another session) or fits the view again: the view is then at the bottom.
+  // or fits the view again: the view is then at the bottom.
   hold(items, offs) {
     // Only while it streams: a restarted host counts its ids from 1, so a later reply can have the same one.
     if (this.followed && !items.some((r) => r.id === this.followed && r.item?.streaming)) this.followed = null;
