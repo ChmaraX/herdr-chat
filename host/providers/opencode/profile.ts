@@ -9,6 +9,8 @@
 // - Its modes are its primary agents (build, plan, the person's own), which come with the session, as its models do.
 // - Sub-agents and background shells outlive the turn that started them. When one ends, OpenCode goes on by itself:
 //   plain updates with no prompt running, and nothing that says it is done. session/cancel stops only a prompt.
+// - A sub-agent's updates and sessions carry its session's id, which the result of the call that started it has too.
+// - A compaction is told in `session_info_update`'s _meta: started, failed. How one that worked ends isn't recorded.
 // - It reports the session's spend (`usage_update.cost`).
 import type { AcpProfile } from "../acp/adapter.ts";
 import { num, str } from "../../tools.ts";
@@ -36,7 +38,13 @@ export const OPENCODE_PROFILE: AcpProfile = {
       declined: u.status === "failed" && DECLINED.test(String(u.rawOutput?.error ?? "")),
       exitCode: num(u.rawOutput?.metadata?.exit),
       ...(Array.isArray(todos) ? { plan: todos } : {}),
+      childSession: str(u.rawOutput?.metadata?.sessionID),
     };
+  },
+  compaction: (u) => {
+    const c = u._meta?.["opencode/compaction"];
+    if (c?.status === "failed") return { failed: str(c.error?.message) ?? "unknown error" };
+    return c?.status === "started" ? {} : undefined;
   },
   sessionFolder: (data) => str(data.directory),
   childKey: "opencode/child-session",

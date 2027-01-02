@@ -28,10 +28,10 @@ host core (provider-neutral)
 
 An agent that speaks ACP is a profile of the one ACP adapter (`AcpProfile` in `acp/adapter.ts`): its name,
 where its sessions live, its TUI's argv, its tools, whether it reports cost, and its own hooks: what it says in tool
-calls its own way (`toolMeta`: its name for the tool, a declined call, a shell's exit code, a to-do list), a rewrite of its reply text as it streams (`replyText`:
+calls its own way (`toolMeta`: its name for the tool, a declined call, a shell's exit code, a to-do list, a sub-agent's session), a rewrite of its reply text as it streams (`replyText`:
 Devin's `<ref_file/>` tags as links), and the load error that means another process has the session
-(`sessionBusy`) or that it belongs to another folder (`sessionFolder`). Three more are OpenCode's only: the mark of a
-sub-agent's session and updates (`childKey`), message ids that tell its messages apart (`messageIds`), and work it
+(`sessionBusy`) or that it belongs to another folder (`sessionFolder`). Four more are OpenCode's only: what it says of a compaction (`compaction`), the mark of a
+sub-agent's session and updates (`childKey`; its tool calls nest under the call that started it, its text is left out), message ids that tell its messages apart (`messageIds`), and work it
 goes on with by itself (`worksUnprompted`). It never says that such work is over, so it isn't a run to the core: the
 chat says once that OpenCode works on its own, and closes the message after 3 s of quiet (later text is the next
 message). The phase stays idle, and Esc doesn't reach it: `session/cancel` stops only a prompt. What ACP says is read the ACP way
@@ -50,7 +50,7 @@ The core owns everything a user sees, so every provider renders the same way.
 
 These are refined after the Claude and Codex research.
 
-- **run:** `run_started {autonomous?, cause?}`, `run_settled {aborted, error?}`, `queue_changed {steering[], followUp[]}`
+- **run:** `run_started {autonomous?, cause?}`, `run_settled {aborted, error?, running?}` (`running`: the calls that go on in the background, a sub-agent's; their cards stay open), `queue_changed {steering[], followUp[]}`
 - **message:**
   - `user_message {text, images, source, from?}`;
   - `assistant_delta {msg, index, kind: "text"|"thinking", delta}`;
@@ -84,7 +84,7 @@ These are refined after the Claude and Codex research.
 | `thinkingLevels` | off…xhigh | the model's efforts | the model's efforts | the model's thought levels | its `thinking` option's levels (off, auto, the model's) | none | its thought_level option's, when its session has one |
 | `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto (+ Bypass when the user opted in: settings default to it, or `claude.args` carry the bypass flag) | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan | yes: Default, Plan | yes: its modes (Code, Ask, Plan, Bypass…), from its session | yes: its primary agents (Build, Plan, the person's own), from its session |
 | `extensionUi` (statuses, widgets) | yes | no | no | no | no | no | no |
-| `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | no / no | no / no | no / no | no / no |
+| `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | no / no | no / no | no / no | no / no (its own `/compact`, typed, runs as a prompt) |
 | `rename`, `fork` | yes | yes | yes | no | no (ACP's session/fork copies a whole session; /fork needs a message to fork before) | no | no |
 | `images` | per model | yes | per model | yes | yes | as its `promptCapabilities.image` says | as its `promptCapabilities.image` says |
 | `cost` | yes | yes | no (tokens only) | no (tokens only) | yes (`usage_update.cost`) | no (tokens only) | yes (`usage_update.cost`) |

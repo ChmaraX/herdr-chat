@@ -64,6 +64,9 @@ test("opencode: approvals and cards say what a call does: a shell and its exit c
     assert.equal(r.card.title, "Edit a.txt (+1)");
     assert.match(r.card.detail.diff, /TWO[^]*b\.txt[^]*bee/);
 
+    r = await run(c, "overwrite");
+    assert.deepEqual([r.card.title, r.card.detail.type, r.card.detail.removed], ["Write a.txt", "edit", 2], "a write over a file shows what it replaced");
+
     r = await run(c, "subagent");
     assert.equal(r.card.title, "Agent Look around");
     assert.equal(r.card.detail.agentType, "general");
@@ -132,6 +135,59 @@ test("opencode: a sub-agent's words stay out of the answer, and what OpenCode sa
     await c.req("switch_session", { path: first });
     await c.waitFor((x: any) => tools(x).length === 1, 5000, "history");
     assert.deepEqual(answers(c), ["The child is off.", "Done."], "the same after /resume");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("opencode: a sub-agent's shell that outlives the turn: under the sub-agent's card, its approval waits for the person, it runs on through the next prompts, and keeps its command", async () => {
+  const h = await start("opencode-kid");
+  try {
+    const c = h.client;
+    await c.req("send", { text: "kid" });
+    await c.waitFor((x: any) => idle(x) && answers(x).includes("It is testing."), 5000, "the turn ended");
+    const [agent, shell] = tools(c);
+    assert.deepEqual([agent.title, shell.title, shell.parent], ["Agent Test it", "$ npm test", agent.id]);
+    assert.ok(asked(c), "the approval is still there");
+    assert.equal(shell.status, "running");
+    await c.req("dialog_answer", { dialog: c.state.dialog.id, choice: "once" });
+
+    await c.req("send", { text: "hello" });
+    await c.waitFor((x: any) => idle(x) && answers(x).includes("Echo: hello"), 5000, "a prompt meanwhile");
+    assert.deepEqual([tools(c)[1].title, tools(c)[1].status], ["$ npm test", "running"]);
+    await c.req("send", { text: "finish" });
+    await c.waitFor((x: any) => idle(x) && tools(x)[1].status === "done", 5000, "the shell ended");
+    assert.deepEqual([tools(c).length, tools(c)[1].title, tools(c)[1].detail.exitCode], [2, "$ npm test", 0]);
+    assert.match(tools(c)[1].output, /all passed/);
+    h.artifact("opencode-kid");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("opencode: /new while it writes by itself: nothing of the old session gets into the new chat", async () => {
+  const h = await start("opencode-new");
+  try {
+    const c = h.client;
+    await c.req("send", { text: "chatty" });
+    await c.waitFor((x: any) => answers(x).some((t: string) => t.startsWith("old")), 5000, "it writes by itself");
+    await c.req("new_session");
+    await c.waitFor((x: any) => idle(x) && !x.items.length, 5000, "an empty chat");
+    await c.req("send", { text: "hello" });
+    await c.waitFor((x: any) => idle(x) && answers(x).includes("Echo: hello"), 5000, "answered");
+    assert.deepEqual(answers(c), ["Echo: hello"]);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("opencode: a compaction says it began, and why it failed", async () => {
+  const h = await start("opencode-compact");
+  try {
+    const c = h.client;
+    await c.req("send", { text: "/compact" });
+    await c.waitFor((x: any) => idle(x) && errors(x).length > 0, 5000, "the failure");
+    assert.deepEqual(c.items.filter((i: any) => i.source === "compaction").map((i: any) => i.text), ["Compacting the conversation…", "Compaction failed: Compaction summary did not match the required template"]);
   } finally {
     await h.stop();
   }

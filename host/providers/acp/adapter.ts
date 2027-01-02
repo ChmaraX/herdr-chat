@@ -3,7 +3,7 @@
 // model/effort/mode pickers, /resume via session/list + session/load, images, and /tui. What differs per
 // agent (its name, where its sessions live, its TUI's argv, its tools) is its AcpProfile.
 import { AcpProcess, AcpRpcError, type RequestId } from "./rpc.ts";
-import { AcpMapper, mapStopReason, mapUsage, type TextFilter, type ToolMeta } from "./mapper.ts";
+import { AcpMapper, mapStopReason, mapUsage, type CompactionMeta, type TextFilter, type ToolMeta } from "./mapper.ts";
 import { agentEnv } from "../env.ts";
 import { num, str, type ToolMap } from "../../tools.ts";
 import { AgentError } from "../types.ts";
@@ -61,8 +61,10 @@ export type AcpProfile = {
   tuiArgs(id: string): string[];
   /** The person's own defaults the agent's ACP mode doesn't apply itself, applied to a new session. */
   defaults?(): { model?: string; agentMode?: string };
-  /** What the agent says about a tool call its own way (its name for the tool, a declined call, a shell's exit code, a to-do list). */
+  /** What the agent says about a tool call its own way (its name for the tool, a declined call, a shell's exit code, a to-do list, a sub-agent's session). */
   toolMeta?: ToolMeta;
+  /** What it says of a compaction in a `session_info_update`. */
+  compaction?: CompactionMeta;
   /** A rewrite of its reply text as it streams (its own markup shown as Markdown), one per turn. */
   replyText?(): TextFilter;
   /** A session/load error that means another process has the session open (the chat shows the conflict). */
@@ -155,7 +157,7 @@ export class AcpAdapter implements ProviderAdapter {
     this.name = profile.name;
     this.tools = profile.tools;
     this.availableModes = profile.permissionModes;
-    this.mapper = new AcpMapper({ toolMeta: profile.toolMeta, replyText: profile.replyText, messageIds: profile.messageIds });
+    this.mapper = new AcpMapper({ toolMeta: profile.toolMeta, compaction: profile.compaction, replyText: profile.replyText, messageIds: profile.messageIds });
     // No steers: ACP runs one prompt per session at a time, so the host holds what is sent mid-run until it settles.
     this.capabilities = {
       steer: false,
@@ -433,6 +435,9 @@ export class AcpAdapter implements ProviderAdapter {
     const res = await p.request("session/new", { cwd: this.opts.cwd, mcpServers: [] }, 30_000);
     const sid = str(res?.sessionId);
     if (!sid) throw new AgentError(`${this.name} did not return a sessionId`);
+    // What the old session still wrote meanwhile isn't this one's.
+    this.mapper.reset();
+    this.resetRunState();
     this.sessionId = sid;
     this.fileShown = false;
     // No file yet: it is announced at the first turn (showFile), so a restart before then starts a new one.
@@ -534,6 +539,13 @@ export class AcpAdapter implements ProviderAdapter {
 
   // ---------------------------------------------------------------- notifications & asks
 
+  /** The sub-agent's session a message is from, by the mark in the first `_meta` that has it; undefined: the chat's own. */
+  private childOf(...from: Rec[]): string | undefined {
+    const key = this.profile.childKey;
+    const mark = key === undefined ? undefined : from.map((r) => r._meta?.[key]).find(Boolean);
+    return mark ? str(mark.id) ?? "" : undefined;
+  }
+
   private onNotification(method: string, params: Rec): void {
     if (method !== "session/update") return;
     const sid = str(params.sessionId);
@@ -579,12 +591,12 @@ export class AcpAdapter implements ProviderAdapter {
 
     if (kind === "current_mode_update") this.setModeCache(str(u.currentModeId));
     const replay = this.replayBuffer !== null;
-    const key = this.profile.childKey;
-    const child = key !== undefined && Boolean(u._meta?.[key] ?? params._meta?.[key]);
-    // A sub-agent's own words aren't the answer's; its tool cards show.
-    if (child && (kind === "agent_message_chunk" || kind === "agent_thought_chunk")) return;
-    if (this.profile.worksUnprompted && !this.activePrompt && !replay && WORK.has(kind)) this.ownWork();
-    const evs = this.mapper.onUpdate(u, { replay, model: this.modelRef(), child });
+    const child = this.childOf(u, params);
+    // A sub-agent's own words aren't the answer's; its tool cards show, under its own.
+    if (child !== undefined && (kind === "agent_message_chunk" || kind === "agent_thought_chunk")) return;
+    const own = this.profile.worksUnprompted === true && !this.activePrompt && !replay;
+    if (own && WORK.has(kind)) this.ownWork();
+    const evs = this.mapper.onUpdate(u, { replay, model: this.modelRef(), child, own });
     if (replay) {
       for (const ev of evs) {
         if (ev.type === "session" || ev.type === "permission_mode") this.emit(ev);
@@ -621,7 +633,9 @@ export class AcpAdapter implements ProviderAdapter {
       const callArgs = seen?.args;
       const input: unknown = tc.args ?? tc.rawInput;
       const toolArgs = isRec(input) && isRec(callArgs) ? { ...callArgs, ...input } : input ?? callArgs;
+      const background = seen?.background || this.childOf(tc, params) !== undefined;
       const ask: Ask = {
+        ...(background ? { background: true as const } : {}),
         id: askId,
         kind: "permission",
         title: str(tc.title) ?? (toolName ? `Allow ${toolName}?` : "Allow action?"),
@@ -661,7 +675,7 @@ export class AcpAdapter implements ProviderAdapter {
     this.ownSaid = false;
     this.activePrompt = true;
     this.aborting = false;
-    this.mapper.reset();
+    this.mapper.reset(this.profile.worksUnprompted);
     const gen = this.promptGen;
     this.emit({
       type: "user_message",
@@ -698,7 +712,8 @@ export class AcpAdapter implements ProviderAdapter {
       ...(!aborted && end.error ? { error: end.error } : {}),
     }));
     this.emit({ type: "turn_end" });
-    this.emit({ type: "run_settled", aborted });
+    const running = this.mapper.runningInBackground();
+    this.emit({ type: "run_settled", aborted, ...(running.length ? { running } : {}) });
   }
 
   /** Nothing to drop: the host holds every message sent mid-run (capabilities.steer is false). */

@@ -691,7 +691,7 @@ export class Chat {
         this.onRunStart();
         return;
       case "run_settled":
-        this.settle(ev.aborted);
+        this.settle(ev.aborted, ev.running);
         return;
       case "run_cause":
         this.setCause(ev.text);
@@ -966,7 +966,7 @@ export class Chat {
     this.schedule();
   }
 
-  private settle(aborted: boolean): void {
+  private settle(aborted: boolean, running: string[] = []): void {
     const wasRun = this.runActive || this.state.phase === "working";
     // A dialog opened inside this run can't outlive it (an aborted hook); cancel it.
     for (const [id, run] of [...this.dialogRun]) {
@@ -980,7 +980,7 @@ export class Chat {
     this.timeline.autonomous = false;
     this.autonomousNotice = null;
     const stopped = aborted || this.runAborted;
-    this.timeline.closeOpen(stopped ? "aborted" : "settled", this.agent);
+    this.timeline.closeOpen(stopped ? "aborted" : "settled", this.agent, running);
     if (this.state.phase === "working" || this.state.phase === "starting") this.set({ phase: "idle" });
     this.clearCommandHint();
     this.refreshStats();
@@ -1032,7 +1032,7 @@ export class Chat {
       this.dialogTimers.set(id, setTimeout(() => this.removeDialog(id), Math.max(0, ask.timeoutAt - Date.now())));
     }
     this.dialogs.push(d);
-    if (this.runActive) this.dialogRun.set(id, this.runSeq);
+    if (this.runActive && !(ask.kind === "permission" && ask.background)) this.dialogRun.set(id, this.runSeq);
     this.clearCommandHint();
     this.syncDialogs();
   }

@@ -49,8 +49,11 @@ export const OPENCODE_TOOLS: ToolMap = {
     return r.metadata?.status === "running" ? null : undefined; // moved to the background: no exit code yet
   },
   applyResult(detail, r) {
-    const files: { patch?: unknown }[] = Array.isArray(r.metadata?.files) ? r.metadata.files : [];
+    const files: { patch?: unknown; status?: unknown }[] = Array.isArray(r.metadata?.files) ? r.metadata.files : [];
     const diff = str(r.metadata?.diff) ?? files.map((f) => str(f?.patch) ?? "").join("");
-    return diff && detail.type === "edit" ? { ...detail, diff } : undefined;
+    if (!diff) return undefined;
+    if (detail.type === "edit") return { ...detail, diff };
+    // A write over an existing file is an edit, with its patch.
+    return detail.type === "write" && files[0]?.status === "modified" ? { type: "edit", path: detail.path, diff } : undefined;
   },
 };

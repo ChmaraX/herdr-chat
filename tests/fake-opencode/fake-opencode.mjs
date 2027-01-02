@@ -10,12 +10,16 @@
 // - models, effort and mode are config options; session/set_model doesn't exist;
 // - a sub-agent and a background shell outlive their turn. When one ends, OpenCode goes on with no prompt: chunks
 //   only, no usage and no end.
-// Not in the recording, from the report of that run: where a sub-agent's updates carry their mark (`update._meta`).
+// Not in the recording: where a sub-agent's updates carry their mark (`update._meta`, from the report of that run), and
+// that its approvals come as any other.
 // Prompts by their first word:
 //   "shell <cmd>"  needs approval, exits 0        "fail <cmd>"  needs approval, exits 2
 //   "push"         a shell a rule blocks          "locked"      a read that fails on the file's permissions
 //   "edit", "patch" (two files)  need approval    "todo"        a to-do list
 //   "v1"           version 1's bash and edit      "subagent"    one in the background; its "Done." comes with the reply
+//   "kid"          a sub-agent whose shell asks for approval and outlives the turn; "finish" ends that shell
+//   "overwrite"    a write over an existing file  "/compact"    a compaction that fails
+//   "chatty"       goes on writing by itself until session/new, which then takes 200 ms
 //   "background"   a shell whose end wakes OpenCode: text, a long pause, more text
 //   anything else: a text reply "Echo: <prompt>"
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -39,6 +43,8 @@ const text = (t) => ({ type: "content", content: { type: "text", text: t } });
 const chunk = (messageId, t) => ({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text: t } });
 
 let n = 0;
+let finishKid = null; // ends the "kid" sub-agent's shell
+let chatty = false;
 const pending = new Map();
 const request = (method, params) => new Promise((resolve) => {
   const id = n++;
@@ -145,6 +151,44 @@ async function runPrompt(id, prompt) {
       after = () => say(id, "Done.");
       return { stopReason: "end_turn", after };
     }
+    case "kid": {
+      const child = `ses_child${++n}`;
+      const kid = (u) => update(id, { ...u, _meta: { [CHILD]: { id: child, parentID: id, title: "Test it" } } });
+      sessions.set(child, { cwd: s.cwd, title: "Test it", parent: id, updates: [] });
+      await tool(id, { name: "subagent", kind: "think", input: { agent: "general", description: "Test it", prompt: "Test." }, output: `The subagent is working in the background (sessionID: ${child}).`, metadata: { sessionID: child, status: "running" } });
+      const toolCallId = `call_${++n}`;
+      const locations = [{ path: s.cwd }];
+      const call = { toolCallId, kind: "execute", title: "npm test", locations, rawInput: { command: "npm test", cwd: s.cwd } };
+      kid({ sessionUpdate: "tool_call", ...call, name: "shell", title: "shell", status: "pending", rawInput: { cwd: s.cwd } });
+      kid({ sessionUpdate: "tool_call_update", ...call, status: "in_progress" });
+      void request("session/request_permission", { sessionId: id, toolCall: { ...call, name: "shell", status: "pending" }, options: [{ optionId: "once", kind: "allow_once", name: "Allow once" }, { optionId: "reject", kind: "reject_once", name: "Reject" }] }).then((r) => {
+        if (r?.outcome?.optionId === "once") kid({ sessionUpdate: "tool_call_update", ...call, status: "in_progress" });
+        else kid({ sessionUpdate: "tool_call_update", ...call, status: "failed", rawOutput: { metadata: {}, error: "The user declined this tool call" } });
+      });
+      finishKid = () => kid({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", locations, content: [text("all passed\n")], rawOutput: { metadata: { status: "completed", truncated: false, exit: 0 } } });
+      say(id, "It is ", "testing.");
+      return { stopReason: "end_turn" };
+    }
+    case "finish":
+      finishKid();
+      break;
+    case "overwrite":
+      await tool(id, { name: "write", kind: "edit", locations: [{ path: file }], input: { path: file, content: "one\n2\n" }, output: "Wrote file successfully: a.txt",
+        metadata: { files: [{ file: "a.txt", patch: patchOf("a.txt", "@@ -1,3 +1,2 @@\n one\n-two\n-three\n+2\n"), status: "modified", additions: 1, deletions: 2 }] } });
+      break;
+    case "/compact": {
+      const compaction = (c) => update(id, { sessionUpdate: "session_info_update", _meta: { "opencode/compaction": { messageId: "msg_c", reason: "manual", ...c } } });
+      compaction({ status: "started" });
+      compaction({ status: "failed", error: { type: "compaction.failed", message: "Compaction summary did not match the required template" } });
+      return { stopReason: "end_turn" };
+    }
+    case "chatty":
+      chatty = true;
+      say(id, "Started.");
+      after = async () => {
+        for (; chatty; await sleep(20)) update(id, chunk("msg_old", "old "));
+      };
+      return { stopReason: "end_turn", after };
     case "background":
       await shell("sleep 1; echo late", { input: { background: true }, call: { output: "Command moved to the background (shell ID: sh_1).", metadata: { status: "running", shellID: "sh_1", pid: 341 } } });
       say(id, "Started ", "it.");
@@ -174,6 +218,8 @@ async function handle(m) {
     case "initialize":
       return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true, image: true }, sessionCapabilities: { close: {}, list: {}, resume: {} }, _meta: { "opencode/child-session-updates": true } }, agentInfo: { name: "OpenCode", version: "2.7.0" } });
     case "session/new": {
+      if (chatty) await sleep(200);
+      chatty = false;
       const id = `ses_fake${sessions.size}`;
       sessions.set(id, { cwd: p.cwd, title: null, updates: [] });
       reply({ sessionId: id, ...sessionResult() });

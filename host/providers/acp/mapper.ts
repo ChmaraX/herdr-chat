@@ -3,6 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type {
   AssistantBlock,
+  EventOf,
   ImageBlock,
   NormalizedEvent,
   PlanStep,
@@ -16,11 +17,20 @@ type Rec = Record<string, any>;
 /** Rewrites an agent's reply text as it streams. `push` returns what can show now; `flush`, at the block's end, the rest. */
 export type TextFilter = { push(text: string): string; flush(): string };
 
-/** What an agent says in a tool call its own way (its `_meta`, its native result): its name for the tool, a call the person declined, a shell's exit code, the to-do list the call set (entries as ACP's `plan`). */
-export type ToolMeta = (u: Rec) => { name?: string; declined?: boolean; exitCode?: number; plan?: unknown[] };
+/** What an agent says in a tool call its own way (its `_meta`, its native result): its name for the tool, a call the person declined, a shell's exit code, the to-do list the call set (entries as ACP's `plan`), the sub-agent's session it started. */
+export type ToolMeta = (u: Rec) => { name?: string; declined?: boolean; exitCode?: number; plan?: unknown[]; childSession?: string };
+
+/** What a `session_info_update` says of a compaction its own way: it began, or why it failed. */
+export type CompactionMeta = (u: Rec) => { failed?: string } | undefined;
 
 /** `messageIds`: a chunk with another `messageId` starts a message of its own. */
-export type MapperOptions = { toolMeta?: ToolMeta; replyText?: () => TextFilter; messageIds?: boolean };
+export type MapperOptions = { toolMeta?: ToolMeta; compaction?: CompactionMeta; replyText?: () => TextFilter; messageIds?: boolean };
+
+/** `child`: the sub-agent's session the update is from. `own`: the agent works with no prompt running. */
+type UpdateOptions = { replay?: boolean; model?: string; child?: string; own?: boolean };
+
+/** `background`: it may outlive the run (a sub-agent's, or unprompted). `parent`: the call of the sub-agent that made it. */
+type SeenTool = { name: string; args: unknown; ended: boolean; background: boolean; parent?: string };
 
 /** Extract text and image blocks from ACP tool_call_update `content` and `rawOutput`. */
 export function extractToolOutput(u: Rec): { output: string; images: ImageBlock[] } {
@@ -90,7 +100,7 @@ export function mapUsage(raw: unknown): Usage | undefined {
 }
 
 /** A finished tool call (`status` completed, failed or cancelled = declined), from a tool_call or its update. */
-function toolEnded(u: Rec, status: string, callId: string, name: string, args: unknown, out: { output: string; images: ImageBlock[] }, meta: ReturnType<ToolMeta>): NormalizedEvent {
+function toolEnded(u: Rec, status: string, callId: string, name: string, args: unknown, out: { output: string; images: ImageBlock[] }, meta: ReturnType<ToolMeta>): EventOf<"tool_ended"> {
   // A shell's exit code: where the agent puts it, in its raw output, or as the terminal extension's `_meta.terminal_exit`.
   const exitCode = meta.exitCode ?? num(u.rawOutput?.exit_code) ?? num(u._meta?.terminal_exit?.exit_code);
   const result = u.rawOutput !== undefined ? u.rawOutput : exitCode !== undefined ? { exit_code: exitCode } : undefined;
@@ -140,14 +150,20 @@ export class AcpMapper {
   private nextIndex = 0;
   private openBlock: { index: number; kind: "text" | "thinking" } | null = null;
   private blocks: (AssistantBlock | null)[] = [];
-  private toolsSeen = new Map<string, { name: string; args: unknown; ended: boolean }>();
+  private toolsSeen = new Map<string, SeenTool>();
+  /** A sub-agent's session → the call that started it. */
+  private childCalls = new Map<string, string>();
   private pendingUser: { text: string; images: ImageBlock[] } | null = null;
   private turnStartAt: number | null = null;
 
-  /** A tool call seen in this turn: its name and arguments (a permission ask that names only its id). */
-  tool(callId: string): { name: string; args: unknown } | undefined {
-    const t = this.toolsSeen.get(callId);
-    return t ? { name: t.name, args: t.args } : undefined;
+  /** A tool call seen in this turn, or still running from before it (a permission ask that names only its id). */
+  tool(callId: string): Readonly<SeenTool> | undefined {
+    return this.toolsSeen.get(callId);
+  }
+
+  /** The calls still running that outlive the run. */
+  runningInBackground(): string[] {
+    return [...this.toolsSeen].filter(([, t]) => t.background && !t.ended).map(([id]) => id);
   }
 
   constructor(opts: MapperOptions = {}) {
@@ -155,14 +171,16 @@ export class AcpMapper {
     this.text = opts.replyText?.() ?? null;
   }
 
-  reset(): void {
+  /** `keepRunning`: the session goes on, and a call that hasn't ended may still do so in the next turn. */
+  reset(keepRunning = false): void {
     this.text = this.opts.replyText?.() ?? null;
     this.messageId = null;
     this.inAssistant = false;
     this.nextIndex = 0;
     this.openBlock = null;
     this.blocks = [];
-    this.toolsSeen.clear();
+    for (const [id, t] of this.toolsSeen) if (!keepRunning || t.ended) this.toolsSeen.delete(id);
+    if (!keepRunning) this.childCalls.clear();
     this.pendingUser = null;
     this.turnStartAt = null;
   }
@@ -246,8 +264,27 @@ export class AcpMapper {
     return out;
   }
 
-  /** Map one ACP `session/update` payload to NormalizedEvents. `child`: a sub-agent's, whose to-do list isn't the chat's. */
-  onUpdate(u: Rec, opts: { replay?: boolean; model?: string; child?: boolean } = {}): NormalizedEvent[] {
+  /** A tool call's card. A sub-agent's isn't part of the message being written: it goes under the sub-agent's own. */
+  private openTool(out: NormalizedEvent[], callId: string, name: string, args: unknown, opts: UpdateOptions): SeenTool {
+    const nested = opts.child !== undefined;
+    const parent = nested ? this.childCalls.get(opts.child!) : undefined;
+    const p = parent ? { parent } : {};
+    const tool: SeenTool = { name, args, ended: false, background: nested || opts.own === true, ...p };
+    this.toolsSeen.set(callId, tool);
+    if (nested) out.push({ type: "tool_call", callId, name, args, ...p });
+    else {
+      this.ensureAssistant(out);
+      this.closeOpenBlock(out);
+      const index = this.nextIndex++;
+      this.blocks[index] = { type: "toolCall", callId, name, args };
+      out.push({ type: "tool_call", index, callId, name, args });
+    }
+    out.push({ type: "tool_started", callId, name, args, ...p });
+    return tool;
+  }
+
+  /** Map one ACP `session/update` payload to NormalizedEvents. */
+  onUpdate(u: Rec, opts: UpdateOptions = {}): NormalizedEvent[] {
     const out: NormalizedEvent[] = [];
     const kind = str(u.sessionUpdate);
     if (!kind) return out;
@@ -298,21 +335,15 @@ export class AcpMapper {
       }
 
       case "tool_call": {
-        this.ensureAssistant(out);
-        this.closeOpenBlock(out);
         const callId = str(u.toolCallId) ?? `call_${this.nextIndex}`;
         const meta = this.opts.toolMeta?.(u) ?? {};
         const name = meta.name ?? str(u.name) ?? str(u.title) ?? "tool";
         const args = toolArgs(u) ?? {};
-        const index = this.nextIndex++;
-        this.blocks[index] = { type: "toolCall", callId, name, args };
-        this.toolsSeen.set(callId, { name, args, ended: false });
-        out.push({ type: "tool_call", index, callId, name, args });
-        out.push({ type: "tool_started", callId, name, args });
+        const tool = this.openTool(out, callId, name, args, opts);
         const status = str(u.status);
         if (status === "completed" || status === "failed" || status === "cancelled") {
-          this.toolsSeen.get(callId)!.ended = true;
-          out.push(toolEnded(u, status, callId, name, args, extractToolOutput(u), meta));
+          tool.ended = true;
+          out.push({ ...toolEnded(u, status, callId, name, args, extractToolOutput(u), meta), ...(tool.parent ? { parent: tool.parent } : {}) });
         }
         break;
       }
@@ -325,29 +356,24 @@ export class AcpMapper {
         const name = meta.name ?? str(u.name) ?? prev?.name ?? str(u.title) ?? "tool";
         // An update without input keeps the call's own (its `locations` may name only a file it touched).
         const args = prev ? (toolInput(u) ?? prev.args) : toolArgs(u);
-        if (!prev) {
-          this.ensureAssistant(out);
-          this.closeOpenBlock(out);
-          const index = this.nextIndex++;
-          this.blocks[index] = { type: "toolCall", callId, name, args: args ?? {} };
-          this.toolsSeen.set(callId, { name, args: args ?? {}, ended: false });
-          out.push({ type: "tool_call", index, callId, name, args: args ?? {} });
-          out.push({ type: "tool_started", callId, name, args: args ?? {} });
-        } else if (!prev.ended && !isDeepStrictEqual(args, prev.args)) {
+        const tool = prev ?? this.openTool(out, callId, name, args ?? {}, opts);
+        const p = tool.parent ? { parent: tool.parent } : {};
+        if (prev && !prev.ended && !isDeepStrictEqual(args, prev.args)) {
           // The input came after the call (OpenCode opens a call without it): the card shows it now.
           prev.args = args;
-          out.push({ type: "tool_started", callId, name, args });
+          out.push({ type: "tool_started", callId, name, args, ...p });
         }
+        if (meta.childSession) this.childCalls.set(meta.childSession, callId);
         const status = str(u.status);
         const { output, images } = extractToolOutput(u);
         if (status === "completed" || status === "failed" || status === "cancelled") {
-          const entry = this.toolsSeen.get(callId)!;
-          if (entry.ended) break;
-          entry.ended = true;
-          out.push(toolEnded(u, status, callId, name, args, { output, images }, meta));
-          if (meta.plan && !opts.child) out.push({ type: "plan", steps: planSteps(meta.plan) });
+          if (tool.ended) break;
+          tool.ended = true;
+          out.push({ ...toolEnded(u, status, callId, name, args, { output, images }, meta), ...p });
+          // A sub-agent's to-do list isn't the chat's.
+          if (meta.plan && opts.child === undefined) out.push({ type: "plan", steps: planSteps(meta.plan) });
         } else if (output) {
-          out.push({ type: "tool_progress", callId, name, args, output });
+          out.push({ type: "tool_progress", callId, name, args, output, ...p });
         }
         break;
       }
@@ -360,6 +386,10 @@ export class AcpMapper {
       case "session_info_update": {
         const title = str(u.title);
         if (title) out.push({ type: "session", name: title });
+        // Notices, not the core's compaction phase: how one that worked ends isn't known, and the phase would stay.
+        const c = this.opts.compaction?.(u);
+        if (c?.failed !== undefined) out.push({ type: "notice", level: "error", source: "compaction", text: `Compaction failed: ${c.failed}` });
+        else if (c) out.push({ type: "notice", level: "info", source: "compaction", text: "Compacting the conversation…" });
         break;
       }
 

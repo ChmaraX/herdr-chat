@@ -184,6 +184,8 @@ stay). `limits: false` hides the usage limits under the composer.
   stand-in model; please report what breaks. When a background command or
   sub-agent ends, OpenCode goes on by itself. The chat shows what it writes and
   says so, but it can't tell when that work is done, and Esc doesn't stop it.
+  `/compact` isn't in the menu but works when typed; the chat shows that it
+  began or failed, not yet that it worked.
 - **Codex reports no cost**, so its meter shows tokens only.
 - **Not in the command palette.** Use the keys.
 
