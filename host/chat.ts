@@ -162,8 +162,8 @@ export type ChatOptions = {
  * `text` and `images` (paths) are what was sent, for taking a queued one back.
  */
 type Sent = { source: UserSource; from?: string; item?: string; text: string; images: string[] };
-/** A follow-up the host holds until the run settles. */
-type Held = { id: string; text: string; images: string[]; from?: string };
+/** A message the host holds: a follow-up until the run settles, a new chat's first message until the agent is up. `source`: its user item's, default "queued". */
+type Held = { id: string; text: string; images: string[]; from?: string; source?: UserSource };
 const NO_QUEUE: EventOf<"queue_changed"> = { type: "queue_changed", steering: [], followUp: [] };
 /** Unconfirmed messages kept: one whose echo never comes (aborted before its turn started) is dropped after this many newer ones. */
 const MAX_UNCONFIRMED = 100;
@@ -583,6 +583,7 @@ export class Chat {
       this.adapter.watchRun?.();
     }
     if (this.state.phase === "starting") this.set({ phase: this.runActive || info.streaming ? "working" : "idle" });
+    this.drainHeld(); // the first message, before any send that waited for the agent
     this.readyResolve?.();
   }
 
@@ -622,6 +623,7 @@ export class Chat {
 
   private fatal(msg: string): void {
     this.set({ phase: "error", error: msg, historyPending: false });
+    this.returnHeld();
     this.notice("error", msg);
   }
 
@@ -822,7 +824,13 @@ export class Chat {
     this.publishQueue();
   }
 
-  /** The held follow-ups go back to the composer, unsent: the run was stopped or failed, or the agent went away. */
+  /** A new chat's first message, given before `start`: sent once the agent is up, however long that takes; back to the composer if it fails to start. */
+  holdFirst(text: string): void {
+    this.held.push({ id: randomUUID(), text, images: [], source: "composer" });
+    this.publishQueue();
+  }
+
+  /** The held messages go back to the composer, unsent: the run was stopped or failed, or the agent went away or didn't start. */
   private returnHeld(): void {
     if (!this.held.length) return;
     const texts = this.held.map((h) => h.text);
@@ -849,9 +857,9 @@ export class Chat {
       returned = true;
       this.returnToComposer([h.text]);
     };
-    this.send({ text: h.text, images: h.images, mode: "auto", source: "queued", from: h.from }, { onRejected: giveBack })
+    this.send({ text: h.text, images: h.images, mode: "auto", source: h.source ?? "queued", from: h.from }, { onRejected: giveBack })
       .catch((e) => {
-        if (!returned) this.notice("error", `Could not send the follow-up: ${errText(e)}`);
+        if (!returned) this.notice("error", `Could not send the ${h.source ? "first message" : "follow-up"}: ${errText(e)}`);
         giveBack();
       })
       .finally(() => {

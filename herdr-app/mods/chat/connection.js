@@ -96,7 +96,7 @@ const START_MAX = 60000;
 export class NotTaken extends Error {}
 
 export class Connection {
-  // opts: {chat, cwd, attachOnly (never start a host), place: () => ({space, tab}) | null (a host starts only once the chat's tab is known), session, hostEnv, handOver ({pid, model, thinking} | null), onRecord(rec, cx), onChange(cx), log}
+  // opts: {chat, cwd, attachOnly (never start a host), place: () => ({space, tab}) | null (a host starts only once the chat's tab is known), session, prompt (a new chat's first message | null), hostEnv, handOver ({pid, model, thinking} | null), onRecord(rec, cx), onChange(cx), log}
   constructor(opts) {
     this.o = opts;
     this.status = "connecting"; // connecting | starting | connected | reconnecting | stopped | failed
@@ -297,6 +297,8 @@ export class Connection {
       ...(session && this.o.handOver?.pid ? ["--after-pid", String(this.o.handOver.pid),
         ...(this.o.handOver.model ? ["--model", this.o.handOver.model] : []),
         ...(this.o.handOver.thinking ? ["--thinking", this.o.handOver.thinking] : [])] : []),
+      // The first message: the host sends it only on the chat's first start. With `=`: it may start with "--".
+      ...(this.o.prompt ? [`--prompt=${this.o.prompt}`] : []),
       // The agent's command and arguments (readConfig).
       ...(agent.command ? [`--${provider}`, agent.command] : []),
       ...(agent.args.length ? ["--", ...agent.args] : []),

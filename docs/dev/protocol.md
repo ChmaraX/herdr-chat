@@ -780,3 +780,12 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 - **The envelope never reaches a client.** The host strips `<hc …>…</hc>` from a user item's `text`, and from queued texts (`queue.steering`, `queue.followUp`, the sender in `…From`).
 - **The mod follows one rule** (`cards.js` `user()`): a user item with `from` is a report card ("from t7 review", "from an extension"), folded to its first lines when long, its text one view per paragraph, with copy but not Edit and resend; else a bubble. The mod parses no message text. Before v3.12 a host sent extension messages without `from` (bubbles) and could send an `hc` envelope in `text`; a v3.12 mod shows such an envelope as text.
 - **`hc read`.** The transcript prints a user line with a sender as `> [t7 review] text`.
+
+## v3.13: a new chat's first message (no wire change)
+
+`tab.new {mod: "chat", props: {chat, cwd, provider?, prompt: "…"}}` opens a chat with its first message. The mod starts the host with `--prompt=<text>`.
+
+- **Sent once the agent is up**, however long that takes. Until then the host holds it like a follow-up (`state.queue.followUp`), so it shows above the composer and can be edited or removed. Its user item has `source: "composer"`.
+- **Only for a new chat.** The tab keeps its props, so a restored tab or a restarted host gets `prompt` again: the host ignores it when the registry already has the chat, or with `session`.
+- **A failed start.** The agent fails to start, or rejects the message: the text goes to `state.editorText` (the composer). The host itself can't start: nothing was registered, so Retry still sends it.
+- **Limits.** Text only. It is a command-line argument: other processes of the machine can read it, and the OS limits its length (about 32,000 characters for the whole command on Windows, 128 KiB on Linux).
