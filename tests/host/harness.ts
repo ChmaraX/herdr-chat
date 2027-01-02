@@ -79,8 +79,13 @@ export class Host {
 
   async start(): Promise<this> {
     this.spawn();
-    await this.registered();
-    this.client = await this.connect();
+    try {
+      await this.registered();
+      this.client = await this.connect();
+    } catch (e) {
+      await this.stop(); // the caller has no host to stop: left running, it would keep the test file from ending
+      throw e;
+    }
     return this;
   }
 
