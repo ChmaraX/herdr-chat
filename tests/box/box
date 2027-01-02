@@ -6,7 +6,7 @@
 # code from someone else's PR runs. See tests/box/README.md.
 #
 # The box writes only inside itself. Proof comes out by `docker cp` into a run
-# dir the host has just made (links copied as links, never followed), and no
+# dir the host has just made, where only plain files of it stay, and no
 # name from the box is ever run as shell here.
 set -euo pipefail
 
@@ -203,9 +203,17 @@ new_run_dir() { # new_run_dir <item> <run> <rev> <replace> <dirty> <worktree>
   cmd_versions "$item" >"$dir/versions.txt"
   echo "$dir"
 }
+# Only folders and plain files stay in what came from a box: no links, pipes or second names.
+plain_only() {
+  if [ -L "$1" ] || [ ! -d "$1" ]; then rm -f "$1"; info "left out, not a folder: $1"; return; fi
+  find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \;
+  find "$1" ! -type d \( ! -type f -o -links +1 \) -print -delete | LC_ALL=C tr -cd '[:print:]\n' | sed 's/^/box: left out, not a plain file: /' >&2 \
+    || die "couldn't go through $1"
+  find "$1" -type f ! -perm -600 -exec chmod u+rw {} +
+}
 # What a run wrote in the box (<out>) into <dir>/box: docker cp copies links as links and
 # never follows them, so a link the box made can't reach a host path.
-pull_out() { docker cp -q "$(cname "$1"):$2" "$3/box" 2>/dev/null || info "the run wrote nothing to pull"; }
+pull_out() { if docker cp -q "$(cname "$1"):$2" "$3/box" 2>/dev/null; then plain_only "$3/box"; else info "the run wrote nothing to pull"; fi; }
 # Stop what this command started in the box when it is interrupted: docker exec doesn't pass
 # signals on, so the holder of <lock> (exclusive.sh: the run's own pid) gets a TERM, its own trap
 # cleans up (run.sh: the app, the core, the hosts), and this waits for it.
@@ -348,7 +356,11 @@ cmd_exec() {
 }
 cmd_shot() {
   local item=${1:-} file=${2:-}; check_item "$item"; need_box "$item"; [ -n "$file" ] || die "usage: box shot <item> <file.png>"
-  appv "$item" shot /tmp/shot.png >/dev/null && docker cp -q "$(cname "$item"):/tmp/shot.png" "$file" && echo "$file"
+  local d; d=$(mktemp -d)
+  appv "$item" shot /tmp/shot.png >/dev/null && docker cp -q "$(cname "$item"):/tmp/shot.png" "$d/shot.png" || { rm -rf "$d"; die "no shot"; }
+  plain_only "$d"
+  [ -f "$d/shot.png" ] || { rm -rf "$d"; die "no shot"; }
+  cp "$d/shot.png" "$file"; rm -rf "$d"; echo "$file"
 }
 
 cmd_doctor() {
