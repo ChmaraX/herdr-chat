@@ -46,6 +46,7 @@ test("opencode: approvals and cards show what a call does, though its input come
     await c.req("send", { text: "fail make test" });
     await c.waitFor((x: any) => idle(x) && tools(x).length === 2, 5000, "the failing shell ran");
     assert.equal(tools(c)[1].detail.exitCode, 2);
+    assert.equal(tools(c)[1].status, "error", "a shell that fails is a failed card, though OpenCode completes the call");
 
     await c.req("send", { text: "ask rm -rf build" });
     await c.waitFor(asked, 5000, "the second approval");
@@ -91,6 +92,7 @@ test("opencode: the session is locked beside OpenCode's data; /resume reopens it
     await c.waitFor((x: any) => tools(x).length === 1, 5000, "history");
     assert.equal(tools(c)[0].title, "$ make test", "a replayed card has its command too");
     assert.equal(tools(c)[0].detail.exitCode, 2);
+    assert.equal(tools(c)[0].status, "error", "and is still a failed one");
     assert.equal(c.state.sessionFile, first);
 
     const { argv } = await c.req("handoff");

@@ -16,8 +16,8 @@ type Rec = Record<string, any>;
 /** Rewrites an agent's reply text as it streams. `push` returns what can show now; `flush`, at the block's end, the rest. */
 export type TextFilter = { push(text: string): string; flush(): string };
 
-/** What an agent adds to ACP's tool calls its own way (its `_meta`): its name for the tool, a call the person declined. */
-export type ToolMeta = (u: Rec) => { name?: string; declined?: boolean };
+/** What an agent says in a tool call its own way (its `_meta`, its native result): its name for the tool, a call the person declined, a shell's exit code. */
+export type ToolMeta = (u: Rec) => { name?: string; declined?: boolean; exitCode?: number };
 
 export type MapperOptions = { toolMeta?: ToolMeta; replyText?: () => TextFilter };
 
@@ -89,9 +89,9 @@ export function mapUsage(raw: unknown): Usage | undefined {
 }
 
 /** A finished tool call (`status` completed, failed or cancelled = declined), from a tool_call or its update. */
-function toolEnded(u: Rec, status: string, callId: string, name: string, args: unknown, out: { output: string; images: ImageBlock[] }, declined: boolean): NormalizedEvent {
-  // A shell's exit code: in its raw output, or as the terminal extension's `_meta.terminal_exit`.
-  const exitCode = num(u.rawOutput?.exit_code) ?? num(u._meta?.terminal_exit?.exit_code);
+function toolEnded(u: Rec, status: string, callId: string, name: string, args: unknown, out: { output: string; images: ImageBlock[] }, meta: ReturnType<ToolMeta>): NormalizedEvent {
+  // A shell's exit code: where the agent puts it, in its raw output, or as the terminal extension's `_meta.terminal_exit`.
+  const exitCode = meta.exitCode ?? num(u.rawOutput?.exit_code) ?? num(u._meta?.terminal_exit?.exit_code);
   const result = u.rawOutput !== undefined ? u.rawOutput : exitCode !== undefined ? { exit_code: exitCode } : undefined;
   return {
     type: "tool_ended",
@@ -99,7 +99,7 @@ function toolEnded(u: Rec, status: string, callId: string, name: string, args: u
     name,
     args,
     isError: status === "failed" || (exitCode !== undefined && exitCode !== 0),
-    ...(status === "cancelled" || declined ? { declined: true } : {}),
+    ...(status === "cancelled" || meta.declined ? { declined: true } : {}),
     output: out.output,
     ...(out.images.length ? { images: out.images } : {}),
     ...(result !== undefined ? { result } : {}),
@@ -297,7 +297,7 @@ export class AcpMapper {
         const status = str(u.status);
         if (status === "completed" || status === "failed" || status === "cancelled") {
           this.toolsSeen.get(callId)!.ended = true;
-          out.push(toolEnded(u, status, callId, name, args, extractToolOutput(u), !!meta.declined));
+          out.push(toolEnded(u, status, callId, name, args, extractToolOutput(u), meta));
         }
         break;
       }
@@ -329,7 +329,7 @@ export class AcpMapper {
           const entry = this.toolsSeen.get(callId)!;
           if (entry.ended) break;
           entry.ended = true;
-          out.push(toolEnded(u, status, callId, name, args, { output, images }, !!meta.declined));
+          out.push(toolEnded(u, status, callId, name, args, { output, images }, meta));
         } else if (output) {
           out.push({ type: "tool_progress", callId, name, args, output });
         }

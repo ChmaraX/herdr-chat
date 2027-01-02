@@ -1,14 +1,13 @@
 // The sub-agents note in each agent's own instruction file: Pi's AGENTS.md,
-// Claude Code's CLAUDE.md, Codex's AGENTS.md, omp's AGENTS.md. It tells an agent that runs in
+// Claude Code's CLAUDE.md, Codex's AGENTS.md, omp's AGENTS.md, OpenCode's AGENTS.md. It tells an agent that runs in
 // Herdr to start its Pi, Claude Code, Codex, Antigravity, omp, Devin or OpenCode sub-agents with the hc
 // templates install.sh writes (pi-chat, claude-chat, codex-chat, agy-chat, omp-chat, devin-chat, opencode-chat), so the
 // person can open them as chats. (Antigravity and Devin get no note of their own: where they
-// read instructions from isn't settled, so only the other agents learn of agy-chat and devin-chat.
-// Nor does OpenCode: without an AGENTS.md of its own it reads Claude Code's CLAUDE.md, and a file
-// made here for the note would end that.)
+// read instructions from isn't settled, so only the other agents learn of agy-chat and devin-chat.)
 //
 // The note is one block between marker lines. A file is written only for an
-// agent whose config folder exists (created when missing). Install again
+// agent whose config folder exists (created when missing; OpenCode's isn't: without an AGENTS.md of
+// its own it reads Claude Code's CLAUDE.md, and a file made for the note would end that). Install again
 // replaces the block where it is; uninstall takes out the block and the
 // separator it added, so the file is byte for byte what it was, and a file
 // the install created goes when nothing else is left in it. What it added is
@@ -17,7 +16,8 @@
 //   node install/instructions.ts install|uninstall <app home>
 //   (Pi: $PI_CODING_AGENT_DIR else ~/.pi/agent; Claude Code: $CLAUDE_CONFIG_DIR
 //   else ~/.claude; Codex: $CODEX_HOME else ~/.codex; omp: its agent dir, which omp also takes from
-//   $PI_CODING_AGENT_DIR: where that is set, Pi and omp share one AGENTS.md, and it gets one note)
+//   $PI_CODING_AGENT_DIR: where that is set, Pi and omp share one AGENTS.md, and it gets one note;
+//   OpenCode: $XDG_CONFIG_HOME/opencode else ~/.config/opencode)
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -34,18 +34,21 @@ export const BLOCK = [
   END,
 ].join("\n") + "\n";
 
-export type Agent = { id: "pi" | "claude" | "codex" | "omp"; name: string; dir: string; file: string };
+/** existing: the note goes only into a file that's there, none is made for it. */
+export type Agent = { id: "pi" | "claude" | "codex" | "omp" | "opencode"; name: string; dir: string; file: string; existing?: true };
 
 export function agents(env: NodeJS.ProcessEnv, home = env.HOME || homedir()): Agent[] {
   const pi = env.PI_CODING_AGENT_DIR || join(home, ".pi", "agent");
   const claude = env.CLAUDE_CONFIG_DIR || join(home, ".claude");
   const codex = env.CODEX_HOME || join(home, ".codex");
   const omp = ompAgentDir(env, home);
+  const opencode = join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
   const list: Agent[] = [
     { id: "pi", name: "Pi", dir: pi, file: join(pi, "AGENTS.md") },
     { id: "claude", name: "Claude Code", dir: claude, file: join(claude, "CLAUDE.md") },
     { id: "codex", name: "Codex", dir: codex, file: join(codex, "AGENTS.md") },
     { id: "omp", name: "omp", dir: omp, file: join(omp, "AGENTS.md") },
+    { id: "opencode", name: "OpenCode", dir: opencode, file: join(opencode, "AGENTS.md"), existing: true },
   ];
   // One note per file: where $PI_CODING_AGENT_DIR is set, omp's file is Pi's.
   return list.filter((a, i) => list.findIndex((b) => b.file === a.file) === i);
@@ -93,6 +96,7 @@ export function install(recFile: string, list: Agent[]): string[] {
   for (const a of list) {
     if (!isDir(a.dir)) { say.push(`${a.name}: no ${a.dir} (not installed): no sub-agents note`); continue; }
     const had = existsSync(a.file);
+    if (!had && a.existing) { say.push(`${a.name}: no ${a.file}: no sub-agents note`); continue; }
     const before = had ? readFileSync(a.file, "utf8") : "";
     const { text, sep } = addBlock(before);
     const prev = rec.files[a.file];

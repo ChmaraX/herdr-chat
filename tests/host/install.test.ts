@@ -391,7 +391,7 @@ test("keys: without the layout's new-chat copy (--no-direct) only the launcher k
 const INSTR = join(ROOT, "install", "instructions.ts");
 function agentHomes(o: { pi?: string | null; claude?: string | null; codex?: string | null }) {
   const d = mkdtempSync(join(tmpdir(), "herdr-chat-instr-"));
-  const env = { ...process.env, HOME: join(d, "home"), XDG_DATA_HOME: join(d, "data"), PI_CODING_AGENT_DIR: join(d, "pi"), CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" };
+  const env = { ...process.env, HOME: join(d, "home"), XDG_DATA_HOME: join(d, "data"), XDG_CONFIG_HOME: join(d, "config"), PI_CODING_AGENT_DIR: join(d, "pi"), CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" };
   mkdirSync(join(d, "app", "data", "herdr-chat"), { recursive: true });
   const files = { pi: join(d, "pi", "AGENTS.md"), claude: join(d, "home", ".claude", "CLAUDE.md"), codex: join(d, "home", ".codex", "AGENTS.md") };
   for (const [k, f] of Object.entries(files)) {
@@ -437,6 +437,19 @@ test("sub-agents note: an old block is replaced where it is (the person's text a
   assert.ok(t.startsWith("top\n\n<!-- herdr-chat:subagents begin -->\n## Sub-agents in Herdr") && t.endsWith("<!-- herdr-chat:subagents end -->\n\nmine after\n"), t);
   a.run("uninstall");
   assert.equal(readFileSync(a.files.pi, "utf8"), "top\n\nmine after\n");
+});
+
+test("sub-agents note: OpenCode's AGENTS.md gets it only when the person has one (a new one would end its fallback to CLAUDE.md)", () => {
+  const a = agentHomes({ claude: "claude rules\n" });
+  const file = join(a.d, "config", "opencode", "AGENTS.md");
+  mkdirSync(join(file, ".."), { recursive: true });
+  assert.match(a.run("install"), /OpenCode: no .*AGENTS\.md: no sub-agents note/);
+  assert.ok(!existsSync(file), "none made");
+  writeFileSync(file, "my rules\n");
+  assert.match(a.run("install"), /OpenCode: added the sub-agents note/);
+  assert.match(readFileSync(file, "utf8"), NOTE);
+  a.run("uninstall");
+  assert.equal(readFileSync(file, "utf8"), "my rules\n");
 });
 
 test("sub-agents note: uninstall touches only the current agents' files, never a path a copied record names", () => {

@@ -27,8 +27,8 @@ host core (provider-neutral)
 ```
 
 An agent that speaks ACP is a profile of the one ACP adapter (`AcpProfile` in `acp/adapter.ts`): its name,
-where its sessions live, its TUI's argv, its tools, whether it reports cost, and its own hooks: its `_meta` on tool
-calls (`toolMeta`: its name for the tool, a declined call), a rewrite of its reply text as it streams (`replyText`:
+where its sessions live, its TUI's argv, its tools, whether it reports cost, and its own hooks: what it says in tool
+calls its own way (`toolMeta`: its name for the tool, a declined call, a shell's exit code), a rewrite of its reply text as it streams (`replyText`:
 Devin's `<ref_file/>` tags as links), and the load error that means another process has the session
 (`sessionBusy`). What ACP says is read the ACP way
 for all of them: a config option is found by its id or its category (`model`, `thought_level`, `mode`) and set

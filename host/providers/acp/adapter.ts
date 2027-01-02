@@ -61,7 +61,7 @@ export type AcpProfile = {
   tuiArgs(id: string): string[];
   /** The person's own defaults the agent's ACP mode doesn't apply itself, applied to a new session. */
   defaults?(): { model?: string; agentMode?: string };
-  /** What the agent says about a tool call in its own `_meta` (its name for the tool, a declined call). */
+  /** What the agent says about a tool call its own way (its name for the tool, a declined call, a shell's exit code). */
   toolMeta?: ToolMeta;
   /** A rewrite of its reply text as it streams (its own markup shown as Markdown), one per turn. */
   replyText?(): TextFilter;

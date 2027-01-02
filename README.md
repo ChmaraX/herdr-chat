@@ -180,6 +180,8 @@ stay). `limits: false` hides the usage limits under the composer.
 - **Continue as chat on Codex guesses the session** when Codex runs on its
   shared daemon (the default): the newest session in that folder. With
   `codex --no-daemon` it's exact.
+- **OpenCode: experimental.** Built and tested against a stand-in, not yet
+  against the real `opencode` CLI; please report what breaks.
 - **Codex reports no cost**, so its meter shows tokens only.
 - **Not in the command palette.** Use the keys.
 
