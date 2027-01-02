@@ -41,6 +41,8 @@ the test that has to catch it; "not covered" rows are known gaps
 | A prompt rejected after `send` returned `pending` is lost (or an external send / drained follow-up corrupts `editorText`) | `prompt-echo.test.ts` "pi: a rejection after send returned pending…": composer draft returns via `editorText`, external sends don't, drained follow-ups return once; E2E `reject`: the composer gets it back (text and image chip at once, after typed text when late) |
 | A new chat's first message (`--prompt`) is sent again by a restarted host, or cut at a leading `--` | `first-message.test.ts` "sent once" |
 | The first message is lost or doubled when the agent starts slowly | `first-message.test.ts` "a slow start": in the queue while the agent starts, then sent once |
+| The first message is moved to the steers while the agent starts, and a failed start then loses it | `first-message.test.ts` "a slow start": `queue_move` is refused, the message stays held |
+| The first message goes before the agent's skill list is in, so its `/skill`s are plain text | `first-message.test.ts` "its leading skills" (Codex: `$mentions` and skill inputs, the pills) |
 | The first message is lost when the agent fails to start (it exits, or answers with an error and stays alive) | `first-message.test.ts` "a failed start": back in `editorText`, for a client that connects later too |
 | Esc before the turn starts loses the prompt or doubles it | `prompt-echo.test.ts` "claude: Esc before the turn starts" |
 | A fake echoes in an order the real agent doesn't (hiding the above) | `fake-fidelity.test.ts`: each fake against a real recording |

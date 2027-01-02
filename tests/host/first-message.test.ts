@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { startHost, idle, sleep } from "./harness.ts";
 import type { Host } from "./harness.ts";
 import { startClaude } from "../fake-claude/host.ts";
+import { codexHost } from "../fake-codex/host.ts";
 
 const TASK = "--fix the build\nthen run the tests";
 const flag = [`--prompt=${TASK}`];
@@ -41,11 +42,28 @@ test("first message: a slow start keeps it in the queue, then sends it once", as
     assert.equal(h.client.state.phase, "starting");
     assert.deepEqual(h.client.state.queue.followUp, [TASK], "shown while the agent starts");
     assert.deepEqual(users(h), []);
+    await assert.rejects(h.client.req("queue_move", { message: h.client.state.queue.followUpIds![0], to: "steer" }), /still starting/);
+    assert.deepEqual(h.client.state.queue.followUp, [TASK], "a refused move leaves it held");
     await h.client.waitFor(answered, 15_000, "answered");
     assert.deepEqual(users(h), [`composer:${TASK}`]);
     assert.equal(h.inputs().filter((r) => r.type === "user").length, 1);
     assert.deepEqual(h.client.state.queue, { steering: [], followUp: [] });
     h.artifact("first-message-slow");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("first message: its leading skills run as skills (the agent's list is read first)", async () => {
+  const skills = ["greet", "tdd"].map((name) => ({ name, description: name, path: `/skills/${name}/SKILL.md`, scope: "user", enabled: true, pluginId: null }));
+  const h = await codexHost({ name: "first-skills", scenario: { skills, default: [{ text: "done" }] }, hostArgs: ["--prompt=/greet /tdd fix it"] });
+  try {
+    await h.client.waitFor(answered, 10_000, "answered");
+    const input = h.requests("turn/start").at(-1).params.input;
+    assert.equal(input[0].text, "$greet $tdd fix it");
+    assert.deepEqual(input.slice(1).map((i: any) => [i.type, i.name]), [["skill", "greet"], ["skill", "tdd"]]);
+    assert.deepEqual(h.items("user").map((u) => [u.text, u.skills.map((s: any) => s.name)]), [["fix it", ["greet", "tdd"]]]);
+    h.artifact("first-message-skills");
   } finally {
     await h.stop();
   }

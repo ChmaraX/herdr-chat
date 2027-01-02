@@ -785,7 +785,7 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 
 `tab.new {mod: "chat", props: {chat, cwd, provider?, prompt: "…"}}` opens a chat with its first message. The mod starts the host with `--prompt=<text>`.
 
-- **Sent once the agent is up**, however long that takes. Until then the host holds it like a follow-up (`state.queue.followUp`), so it shows above the composer and can be edited or removed. Its user item has `source: "composer"`.
+- **Sent once the agent is up** and its commands are read (so leading skills work as in any message), however long that takes. Until then the host holds it like a follow-up (`state.queue.followUp`), so it shows above the composer and can be edited or removed, but not moved to the steers (`queue_move` is refused while `starting`). Its user item has `source: "composer"`.
 - **Only for a new chat.** The tab keeps its props, so a restored tab or a restarted host gets `prompt` again: the host ignores it when the registry already has the chat, or with `session`.
 - **A failed start.** The agent fails to start, or rejects the message: the text goes to `state.editorText` (the composer). The host itself can't start: nothing was registered, so Retry still sends it.
 - **Limits.** Text only. It is a command-line argument: other processes of the machine can read it, and the OS limits its length (about 32,000 characters for the whole command on Windows, 128 KiB on Linux).

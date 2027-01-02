@@ -563,7 +563,7 @@ export class Chat {
     if (this.stalledPrefixes().some((p) => this.state.error?.startsWith(p))) this.set({ error: null });
     // A startup dialog with a timeout: the agent resolved it itself, which is how it got past startup.
     for (const d of this.dialogs.filter((d) => d.timeoutAt !== undefined)) this.removeDialog(d.id);
-    this.refreshCommands();
+    const commands = this.refreshCommands();
     this.refreshStats();
     // Stay "starting" until the history is in, so a send can't race the timeline swap.
     if (sessionFile !== null || info.hasHistory) {
@@ -581,6 +581,10 @@ export class Chat {
     if (info.streaming && !this.runActive) {
       this.runActive = true;
       this.adapter.watchRun?.();
+    }
+    if (this.held.length) {
+      await commands; // the first message's leading skills are split by the agent's list
+      if (gen !== this.generation) return;
     }
     if (this.state.phase === "starting") this.set({ phase: this.runActive || info.streaming ? "working" : "idle" });
     this.drainHeld(); // the first message, before any send that waited for the agent
@@ -1114,9 +1118,10 @@ export class Chat {
       });
   }
 
-  private refreshCommands(): void {
+  /** Reads the agent's commands again; resolves when they are in, or the agent couldn't say. */
+  private async refreshCommands(): Promise<void> {
     if (!this.adapter.alive) return;
-    this.adapter
+    await this.adapter
       .commands()
       .then((list) => {
         this.agentCommands = list;
@@ -1347,6 +1352,8 @@ export class Chat {
     const inLane = to === "steer" ? this.agentQueue.steeringIds?.includes(id) : this.held.some((h) => h.id === id) || this.agentQueue.followUpIds?.includes(id);
     if (inLane) return {};
     if (to === "steer" && !this.state.capabilities.steer) throw new Error(`${this.agent} takes no steers: it gets this after the run.`);
+    // A new chat's first message: there is no run to steer, and it stays held so a failed start can give it back.
+    if (to === "steer" && this.state.phase === "starting") throw new Error(`${this.agent} is still starting: it gets this as soon as it is ready.`);
     const m = await this.takeQueued(id);
     const args = { text: m.text, images: m.images, ...(m.from ? { from: m.from } : {}) };
     // It has left its lane: rejected, it goes back to the composer, as a held follow-up does (drainHeld).
