@@ -110,6 +110,7 @@ keyed, ANSI-to-theme, compact, and never in the way.
   - Spacing is on one scale (4, 6, 8, 12, 16, 20, 28), in one place (`herdr-app/mods/chat/space.js`): 28 px above a user message, 16 px after it; 12 px between an answer's paragraphs, lists, code, tables and diagrams; headings 20 px above, 6 px below; 8 px between tool rows or groups and the prose around them; 6 px between cards in a group.
   - The hover actions and the run's footer sit in a 20 px row inside the 28 px turn gap, so a turn has the same spacing with or without them. On an answer in the middle of a run they show over its last line instead.
 - **Motion:** new items appear at once, in the frame that makes room for them. A fade-in would leave a blank space first, because the rows above move at once (#16). Group expand and collapse animate height (`.transition`). The stick-to-bottom scroll stays instant.
+- **A long reply holds its start:** the view follows a streaming reply until it fills the view, then holds with its first line at the top while the rest arrives below (#121). ↓ Latest, scrolling to the bottom or sending a message follows again, and that reply is not held a second time.
 
 ## Out of scope for v2
 

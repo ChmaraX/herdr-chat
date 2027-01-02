@@ -5,6 +5,9 @@
 // estimate. While sticky, the last row's bottom is pinned to the viewport's
 // bottom (absolute bottom 0), so a growing streamed answer needs no second
 // layout pass. Scrolling up unsticks; reaching the bottom sticks again.
+// A streaming reply is followed only until it fills the view: then the view holds
+// with the reply's first line at the top, and the rest grows below (#121). Going to
+// the bottom (↓ Latest, a scroll, a send) follows that reply to its end.
 // A new row is drawn in the frame that makes room for it, with no fade: the
 // rows above move at once, so a fade would show a blank hole first (#16).
 //
@@ -31,6 +34,8 @@ export class Timeline {
     this.widths = new Map(); // row id → the width (layout px) its height was measured at
     this.offsets = new Map();
     this.sticky = true;
+    this.held = null; // the row id of the reply the view holds at its top (then not sticky)
+    this.followed = null; // the row id of the reply the person chose to follow: not held again
     this.top = 0;
     this.total = 0;
     this.shown = [];
@@ -54,9 +59,10 @@ export class Timeline {
       this.top = Math.max(0, this.total - this.viewH);
     }
     if (this.sticky) return;
+    this.held = null;
     this.top -= dy;
     if (this.top < 0) this.top = 0;
-    if (this.top >= this.total - this.viewH - 2) this.sticky = true;
+    if (this.top >= this.total - this.viewH - 2) this.toBottom();
   }
 
   // Debug: the rows built, in order, each with its y in the viewport (layout px).
@@ -70,6 +76,37 @@ export class Timeline {
 
   toBottom() {
     this.sticky = true;
+    this.held = null;
+    const items = this.laid?.items ?? [];
+    const i = this.replyAt(items);
+    if (this.fills(items, i)) this.followed = items[i].id;
+  }
+
+  // The index of the streaming reply to hold once it fills the view, else -1.
+  replyAt(items) {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const r = items[i];
+      if (r.kind === "item" && r.item.kind === "assistant" && r.item.streaming) return r.id === this.followed ? -1 : i;
+    }
+    return -1;
+  }
+
+  // Whether the rows from index `i` on are taller than the view.
+  fills(items, i) {
+    if (i < 0 || !this.viewH) return false;
+    let used = 0;
+    for (let k = i; k < items.length; k++) used += this.h(items[k]);
+    return used > this.viewH;
+  }
+
+  // Starts, keeps or ends the hold for this layout. It ends by itself when its reply is gone
+  // (another session) or fits the view again: the view is then at the bottom.
+  hold(items, offs) {
+    if (!this.sticky && !this.held) return;
+    const i = this.held ? items.findIndex((r) => r.id === this.held) : this.replyAt(items);
+    this.sticky = !this.fills(items, i);
+    this.held = this.sticky ? null : items[i].id;
+    if (this.held) this.top = offs[i];
   }
 
   // Items were put in front (history): keep what's on screen where it is. The
@@ -111,6 +148,9 @@ export class Timeline {
       this.anchor = null;
     }
     this.laid = { items, offs };
+    this.hold(items, offs);
+    // Still followed: the reply that will be held when it fills the view.
+    const reply = this.sticky ? this.replyAt(items) : -1;
     const rows = [];
     let place;
     if (this.sticky || total <= this.viewH) {
@@ -157,9 +197,15 @@ export class Timeline {
         const keepsBottom = straddles && (h < was || rewrapped || old === undefined);
         if (!this.sticky && (entirelyAbove || keepsBottom)) this.top += h - was;
       }
-      // Sticky, a known row growing needs no redraw: it's pinned to the bottom.
-      if (!this.sticky || old === undefined) cx.notify();
+      // Sticky, a known row growing needs no redraw: it's pinned to the bottom, until the reply fills the view.
+      if (!this.sticky || old === undefined || this.fills(items, reply)) cx.notify();
     });
+    // The reply and what follows it get no taller than the view: in the frame where they outgrow it
+    // (their height is known only after it), the first line already stops at the top.
+    const split = reply < 0 ? rows.length : rows.filter((i) => i < reply).length;
+    const drawn = rows.map((i) => measured(items[i]));
+    const content = place(v_flex().absolute().left(0).right(0)).children(drawn.slice(0, split))
+      .when(split < rows.length, (e) => e.child(div().w_full().max_h(this.viewH || OVERSCAN).overflow_hidden().children(drawn.slice(split))));
     return div().id(this.id).relative().flex_1().min_h(0).w_full().overflow_hidden()
       .on_size_change((s, cx) => {
         if (s.height === this.viewPt) return;
@@ -171,7 +217,7 @@ export class Timeline {
         this.scrollBy(e.delta.y / this.scale()); // window pt: the content follows the finger
         if (before[0] !== this.top || before[1] !== this.sticky) cx.notify();
       })
-      .child(place(v_flex().absolute().left(0).right(0)).children(rows.map((i) => measured(items[i]))))
+      .child(content)
       .when(!this.sticky && total > this.viewH && Boolean(thumb), (e) => {
         const h = Math.max(28, (this.viewH * this.viewH) / total);
         const y = ((this.viewH - h) * this.top) / Math.max(1, total - this.viewH);
