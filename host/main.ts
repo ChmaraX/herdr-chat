@@ -22,7 +22,8 @@ import { readChatConfig } from "./settings.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
 
-const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--after-pid <pid> [--model <provider/id>] [--thinking <level>]] [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
+const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--after-pid <pid> [--model <provider/id>] [--thinking <level>]] [--prompt=<text>] [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
+  (--prompt: the chat's first message, sent once the agent is up; only on a new chat's first start, without --session)
   (--app-home: the Herdr app's home, whose app it asks to close its hidden pane once its chat's pane is gone; default $HERDR_APP_HOME, else ~/.config/herdr-app)
   (--provider defaults to the chat's registered provider, else pi; --pi <cmd> or HERDR_CHAT_PI picks the pi binary)
 herdr-chat-host run     [--provider pi|claude|codex|agy|omp|devin] [--session <file>] [--cwd <dir>] [-- <agent args>]
@@ -91,6 +92,9 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   const handOver = Boolean(afterPid && session && (!previous || pidAlive(afterPid)));
   const handModel = handOver ? a.flags.get("model")?.[0] ?? null : null;
   const handThinking = handOver ? a.flags.get("thinking")?.[0] ?? null : null;
+  // --prompt: a new chat's first message. Its tab keeps the props, so a restart or a reopened tab
+  // passes it again: the registry says the chat has started before.
+  const prompt = !previous && !session ? a.flags.get("prompt")?.[0] ?? "" : "";
   const token = randomBytes(32).toString("hex");
   const adapter = createAdapter(provider, { cwd, args: a.after, log, ...(agentCommand ? { command: agentCommand } : {}) });
   log(`serve chat=${chatId} cwd=${cwd} session=${session ?? "-"} provider=${provider} cmd=${agentCommand ?? "(default)"} pid=${process.pid}`);
@@ -226,6 +230,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     log(`waiting up to ${waitMs} ms for pid ${afterPid} to exit`);
     for (const t0 = Date.now(); pidAlive(afterPid!) && Date.now() - t0 < waitMs; ) await new Promise((r) => setTimeout(r, 100));
   }
+  if (prompt.trim()) chat.holdFirst(prompt);
   chat.start(entry.sessionFile);
   if (handModel || handThinking) {
     void chat.whenReady().then(async () => {

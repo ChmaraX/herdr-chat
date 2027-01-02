@@ -146,6 +146,7 @@ export default class HerdrChat extends View {
       chat: this.chat,
       cwd: this.cwd ?? home(),
       session: p.session ?? null,
+      prompt: typeof p.prompt === "string" ? p.prompt : null,
       provider: this.provider,
       hostEnv: p.hostEnv ?? null,
       // Continue as chat on a top-level Pi TUI (new-chat's continueInPlace): its pid, model and thinking.
