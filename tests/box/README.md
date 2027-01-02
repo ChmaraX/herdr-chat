@@ -98,7 +98,7 @@ The box runs code nobody has reviewed. Each of these is checked by `tests/box/ve
 |---|---|
 | The code reaches the network | `--network none`; doctor checks it |
 | The code changes the worktree | mounted read-only; doctor checks it; the box works on a copy |
-| The code writes a host path | nothing of the host is mounted writable; proof comes out by `docker cp`, which copies links as links |
+| The code writes a host path | nothing of the host is mounted writable; proof comes out by `docker cp`, which copies links as links, and only plain files of it are kept |
 | A name the box made runs as a command on the host | no path from the box is ever put in a shell command; `box logs` reads a regular file only |
 | A run name or `--script` escapes the proof or repo dir | one or two plain names (no `..`, not absolute); `--script` is a path in the repo; checked before anything changes |
 | A run dir on the host is a link (to anywhere) | refused before anything is written or deleted |
