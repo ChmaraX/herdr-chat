@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.9.0](https://github.com/ChmaraX/herdr-chat/compare/v0.8.0...v0.9.0) (2027-01-02)
+
+
+### Features
+
+* **chat:** hold a long reply's start at the top while it streams ([#124](https://github.com/ChmaraX/herdr-chat/issues/124)) ([cd2826d](https://github.com/ChmaraX/herdr-chat/commit/cd2826dac92235c9a3a8392655e016bf47d786e0))
+* **chat:** open a chat with its first message (the prompt prop) ([#123](https://github.com/ChmaraX/herdr-chat/issues/123)) ([adc72df](https://github.com/ChmaraX/herdr-chat/commit/adc72df4dbdadf4fc69219553f099886286a5e50))
+* **opencode:** OpenCode as an agent, over ACP ([#126](https://github.com/ChmaraX/herdr-chat/issues/126)) ([8bafb6d](https://github.com/ChmaraX/herdr-chat/commit/8bafb6d09870720f6b803a81bfc762279b6880a9))
+
+
+### Bug Fixes
+
+* **chat:** a released block view no longer breaks the whole chat ([#120](https://github.com/ChmaraX/herdr-chat/issues/120)) ([3814256](https://github.com/ChmaraX/herdr-chat/commit/3814256b79fe14660244629656e94a68b2af600a))
+* **claude:** read whole transcripts over 32 MiB, fast and light ([#111](https://github.com/ChmaraX/herdr-chat/issues/111)) ([1b1fa66](https://github.com/ChmaraX/herdr-chat/commit/1b1fa667127c2c96ca840d19f54e08b45ab2d79e))
+
 ## [0.8.0](https://github.com/ChmaraX/herdr-chat/compare/v0.7.0...v0.8.0) (2026-12-13)
 
 
