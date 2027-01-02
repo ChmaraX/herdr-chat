@@ -5,6 +5,7 @@ import { CodexAdapter } from "./codex/adapter.ts";
 import { AcpAdapter } from "./acp/adapter.ts";
 import { AGY_PROFILE } from "./agy/profile.ts";
 import { OMP_PROFILE } from "./omp/profile.ts";
+import { ROVO_PROFILE, rovoTuiSession } from "./rovo/profile.ts";
 import { DEVIN_PROFILE } from "./devin/profile.ts";
 import { piTuiSession } from "./pi/tui.ts";
 import { claudeTuiSession } from "./claude/tui.ts";
@@ -36,6 +37,7 @@ export const PROVIDERS: Record<string, Factory> = {
   agy: { command: "agy", label: "Antigravity", herdrApp: "antigravity", create: (o) => new AcpAdapter(o, AGY_PROFILE), tuiSession: agyTuiSession },
   omp: { command: "omp", label: "omp", create: (o) => new AcpAdapter(o, OMP_PROFILE), tuiSession: ompTuiSession },
   devin: { command: "devin", label: "Devin", create: (o) => new AcpAdapter(o, DEVIN_PROFILE), tuiSession: devinTuiSession },
+  rovo: { command: "rovo", label: "Rovo CLI", create: (o) => new AcpAdapter(o, ROVO_PROFILE), tuiSession: rovoTuiSession },
 };
 
 export function tuiSession(provider: string, q: TuiQuery): TuiSession {
