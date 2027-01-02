@@ -35,7 +35,7 @@ export class Timeline {
     this.offsets = new Map();
     this.sticky = true;
     this.held = null; // the row id of the reply the view holds at its top (then not sticky)
-    this.followed = null; // the row id of the reply the person chose to follow: not held again
+    this.followed = null; // the row id of the streaming reply the person chose to follow: not held again
     this.top = 0;
     this.total = 0;
     this.shown = [];
@@ -102,6 +102,8 @@ export class Timeline {
   // Starts, keeps or ends the hold for this layout. It ends by itself when its reply is gone
   // (another session) or fits the view again: the view is then at the bottom.
   hold(items, offs) {
+    // Only while it streams: a restarted host counts its ids from 1, so a later reply can have the same one.
+    if (this.followed && !items.some((r) => r.id === this.followed && r.item?.streaming)) this.followed = null;
     if (!this.sticky && !this.held) return;
     const i = this.held ? items.findIndex((r) => r.id === this.held) : this.replyAt(items);
     this.sticky = !this.fills(items, i);
