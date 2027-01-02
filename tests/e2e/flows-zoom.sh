@@ -176,6 +176,9 @@ PY
         cmd focus; send_text "stream please"
         expect '[ "$(phase)" = working ]' "the answer streams" 10
         expect '[ "$(phase)" = idle ]' "the answer ends" 40
+        # The long answer is held at its first line (#121): the steps start from its end.
+        cmd click:latest
+        expect '[ "$(d "d[\"sticky\"]")" = true ]' "at the bottom of the answer" 5
         sleep 0.6; settle
         # A stale stored height for the grown answer would put the first step up off by the difference.
         zsteps after-stream 12 "$(python3 -c "print($ZSTEP * $Z)")" by
