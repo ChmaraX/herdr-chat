@@ -270,6 +270,40 @@ test("opencode: a compaction is one line that ends with how it went, also on Esc
   }
 });
 
+test("opencode: Esc during /compact reads as cancelled, not as a failure, also after /resume", async () => {
+  const h = await start("opencode-compact-esc");
+  try {
+    const c = h.client;
+    const said = () => c.items.filter((i: any) => i.source === "compaction").map((i: any) => [i.level, i.text]);
+    await c.req("send", { text: "/compact stops" });
+    await c.waitFor((x: any) => x.state.phase === "compacting", 5000, "compacting");
+    await c.req("abort");
+    await c.waitFor(idle, 5000, "Esc ends it");
+    assert.deepEqual(said(), [["info", "Compaction cancelled."]]);
+
+    const first = c.state.sessionFile as string;
+    await c.req("new_session");
+    await c.waitFor((x: any) => idle(x) && !x.items.length, 5000, "new session");
+    await c.req("switch_session", { path: first });
+    await c.waitFor((x: any) => idle(x) && said().length > 0, 5000, "history");
+    assert.deepEqual(said(), [["info", "Compaction cancelled."]]);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("opencode: a sub-agent's compaction isn't shown as the chat's own", async () => {
+  const h = await start("opencode-compact-kid");
+  try {
+    const c = h.client;
+    await c.req("send", { text: "kidcompact" });
+    await c.waitFor((x: any) => idle(x) && answers(x).includes("It is off."), 5000, "the turn ended");
+    assert.deepEqual(c.items.filter((i: any) => i.source === "compaction"), []);
+  } finally {
+    await h.stop();
+  }
+});
+
 test("opencode: work it goes on with by itself after a background shell: the chat says so once, closes the message, loses no later text, and takes the next prompt", async () => {
   const h = await start("opencode-background");
   try {

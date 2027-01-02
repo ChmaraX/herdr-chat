@@ -45,6 +45,7 @@ export const OPENCODE_PROFILE: AcpProfile = {
   },
   compaction: (u) => {
     const c = u._meta?.["opencode/compaction"];
+    if (c?.status === "failed" && ["aborted", "compaction.interrupted"].includes(c.error?.type)) return "aborted";
     if (c?.status === "failed") return { failed: str(c.error?.message) ?? "unknown error" };
     return c?.status === "started" ? "started" : c?.status === "completed" ? "done" : undefined;
   },

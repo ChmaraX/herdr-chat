@@ -185,9 +185,10 @@ stay). `limits: false` hides the usage limits under the composer.
   sub-agent ends, OpenCode goes on by itself. The chat shows what it writes and
   says so, but it can't tell when that work is done, and Esc doesn't stop it.
   If you leave a session while its background command runs and come back, what
-  OpenCode writes when it ends shows only after another `/resume`. Leaving a
-  session declines what its sub-agents ask. `/compact` isn't in the menu but
-  works when typed.
+  OpenCode writes when it ends shows only after another `/resume`. While
+  you're away from a session, what its sub-agents ask is declined. If you come
+  back before a sub-agent asks, its approval isn't shown and it waits.
+  `/compact` isn't in the menu but works when typed.
 - **Codex reports no cost**, so its meter shows tokens only.
 - **Not in the command palette.** Use the keys.
 

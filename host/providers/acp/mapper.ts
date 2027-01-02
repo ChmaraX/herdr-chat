@@ -21,7 +21,7 @@ export type TextFilter = { push(text: string): string; flush(): string };
 export type ToolMeta = (u: Rec) => { name?: string; declined?: boolean; exitCode?: number; plan?: unknown[]; childSession?: string };
 
 /** What a `session_info_update` says of a compaction its own way: it began, it's done, or why it failed. */
-export type CompactionMeta = (u: Rec) => "started" | "done" | { failed: string } | undefined;
+export type CompactionMeta = (u: Rec) => "started" | "done" | "aborted" | { failed: string } | undefined;
 
 /** `messageIds`: a chunk with another `messageId` starts a message of its own. */
 export type MapperOptions = { toolMeta?: ToolMeta; compaction?: CompactionMeta; replyText?: () => TextFilter; messageIds?: boolean };
@@ -425,17 +425,18 @@ export class AcpMapper {
       case "session_info_update": {
         const title = str(u.title);
         if (title) out.push({ type: "session", name: title });
-        const c = this.opts.compaction?.(u);
+        // A sub-agent's compaction isn't the chat's.
+        const c = opts.child === undefined ? this.opts.compaction?.(u) : undefined;
         if (c === "started" && !opts.replay && !opts.own) {
           this.compacting = true;
           out.push({ type: "compaction", phase: "start", reason: "manual" });
         } else if (c && this.compacting) {
           this.compacting = false;
-          out.push({ type: "compaction", phase: "end", ...(typeof c === "object" ? { outcome: "failed", error: c.failed } : { outcome: "done" }) });
+          out.push({ type: "compaction", phase: "end", ...(typeof c === "object" ? { outcome: "failed", error: c.failed } : { outcome: c === "aborted" ? "aborted" : "done" }) });
         }
         // A replay has only how it ended; with no prompt running, nothing would end the core's phase if the agent doesn't.
         else if (typeof c === "object") out.push({ type: "notice", level: "error", source: "compaction", text: `Compaction failed: ${c.failed}` });
-        else if (c) out.push({ type: "notice", level: "info", source: "compaction", text: c === "done" ? "Compacted the conversation." : "Compacting the conversation…" });
+        else if (c) out.push({ type: "notice", level: "info", source: "compaction", text: c === "aborted" ? "Compaction cancelled." : c === "done" ? "Compacted the conversation." : "Compacting the conversation…" });
         break;
       }
 

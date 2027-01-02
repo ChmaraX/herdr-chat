@@ -22,7 +22,9 @@
 //   "kid"          a sub-agent whose shell asks for approval and outlives the turn; "finish" ends that shell
 //   "asker"        a sub-agent that asks for approval only once the chat has gone on to a new session
 //   "overwrite"    a write over an existing file  "/compact"    a compaction that fails; "/compact works": one that doesn't;
-//                  "/compact hangs": one that goes on until session/cancel (not in the recordings)
+//                  "/compact hangs": one that goes on until session/cancel (not in the recordings);
+//                  "/compact stops": the same, told as OpenCode tells it: failed, its error `aborted`
+//   "kidcompact"   a sub-agent that compacts its own session, twice: the turn ends before the second is done
 //   "chatty"       goes on writing by itself until session/new, which then takes 200 ms
 //   "background"   a shell whose end wakes OpenCode: text, a long pause, more text
 //   anything else: a text reply "Echo: <prompt>"
@@ -117,7 +119,7 @@ async function subagent(id, title) {
   const kid = {
     status: (status) => childUpdates && own({ type: "status", status }),
     update(u) {
-      const marked = { ...u, _meta: { [CHILD]: mark } };
+      const marked = { ...u, _meta: { ...u._meta, [CHILD]: mark } };
       if (childUpdates) own({ type: "update", update: marked });
       else if (turn === startedBy) update(id, marked);
     },
@@ -219,6 +221,15 @@ async function runPrompt(id, prompt) {
       say(id, "It is off.");
       return { stopReason: "end_turn" };
     }
+    case "kidcompact": {
+      const kid = await subagent(id, "Long one");
+      const compaction = (status) => kid.update({ sessionUpdate: "session_info_update", _meta: { "opencode/compaction": { messageId: "msg_kc", reason: "auto", status } } });
+      compaction("started");
+      compaction("completed");
+      compaction("started");
+      say(id, "It is off.");
+      return { stopReason: "end_turn" };
+    }
     case "finish":
       finishKid();
       break;
@@ -234,8 +245,9 @@ async function runPrompt(id, prompt) {
         save();
       };
       compaction({ status: "started" });
-      if (rest[0] === "hangs") {
+      if (rest[0] === "hangs" || rest[0] === "stops") {
         await new Promise((r) => (cancel = r));
+        if (rest[0] === "stops") compaction({ status: "failed", error: { type: "aborted", message: "Compaction cancelled" } });
         return { stopReason: "cancelled" };
       }
       if (rest[0] === "works") compaction({ status: "completed" });
