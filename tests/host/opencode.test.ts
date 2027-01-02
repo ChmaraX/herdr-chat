@@ -1,21 +1,21 @@
-// OpenCode (`opencode acp`) through the real host and a real client, on tests/fake-opencode: a tool call whose input
-// comes only after it opened, an approval with an empty input of its own, an edit's patch and a shell's exit code in
-// the result's metadata, a rejected call that ends as a failed one. Its HOME is the test's temp dir, so the chat's
-// locks (beside OpenCode's data dir) stay inside it.
+// OpenCode (`opencode acp`) through the real host and a real client, on tests/fake-opencode, which sends the frames
+// recorded from OpenCode 2.7.0. Its HOME is the test's temp dir, so the chat's locks (beside OpenCode's data dir)
+// stay inside it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { Host, idle, sleep, ROOT } from "./harness.ts";
+import { Host, idle, sleep, strip, ROOT } from "./harness.ts";
 import { lockPath } from "../../host/registry.ts";
 
 const FAKE_OPENCODE = join(ROOT, "tests", "fake-opencode", "fake-opencode.mjs");
-chmodSync(FAKE_OPENCODE, 0o755);
+if (process.platform !== "win32") chmodSync(FAKE_OPENCODE, 0o755);
 
-const answered = (re: RegExp) => (x: any) => idle(x) && x.items.some((i: any) => i.kind === "assistant" && re.test(i.text) && !i.streaming);
 const errors = (c: any) => c.items.filter((i: any) => i.kind === "notice" && i.level === "error").map((i: any) => i.text);
 const asked = (x: any) => x.state.dialog?.method === "permission";
 const tools = (c: any) => c.items.filter((i: any) => i.kind === "tool");
+const answers = (c: any) => c.items.filter((i: any) => i.kind === "assistant" && i.text).map((i: any) => i.text);
+const own = (c: any) => c.items.filter((i: any) => i.kind === "notice" && /working on its own/.test(i.text));
 
 async function start(name: string): Promise<Host> {
   const h = new Host({ name, provider: "opencode", agent: FAKE_OPENCODE });
@@ -25,44 +25,54 @@ async function start(name: string): Promise<Host> {
   return h;
 }
 
-test("opencode: approvals and cards show what a call does, though its input comes after it: a shell, its exit code, a rejected one, an edit's patch", async () => {
+/** Sends a prompt, answers its approval (when `choice` is given), and returns what the approval showed and the call's card. */
+async function run(c: any, text: string, choice?: string): Promise<{ tool: any; card: any }> {
+  const before = tools(c).length;
+  await c.req("send", { text });
+  let tool: any = null;
+  if (choice) {
+    await c.waitFor(asked, 5000, `the approval of "${text}"`);
+    tool = c.state.dialog.tool;
+    await c.req("dialog_answer", { dialog: c.state.dialog.id, choice });
+  }
+  await c.waitFor((x: any) => idle(x) && tools(x).length > before, 5000, `"${text}" ran`);
+  return { tool, card: tools(c)[before] };
+}
+
+test("opencode: approvals and cards say what a call does: a shell and its exit code, an edit, a patch of two files, a sub-agent, version 1's tools", async () => {
   const h = await start("opencode-tools");
   try {
     const c = h.client;
     assert.equal(c.state.providerName, "OpenCode");
-    assert.equal(c.state.permissionMode, "build");
-    assert.deepEqual(c.state.capabilities.permissionModes.map((m: any) => m.id), ["build", "plan"]);
 
-    await c.req("send", { text: "ask echo out" });
-    await c.waitFor(asked, 5000, "the shell's approval");
-    assert.equal(c.state.dialog.tool.title, "$ echo out", "the approval names the command");
-    await c.req("dialog_answer", { dialog: c.state.dialog.id, choice: "once" });
-    await c.waitFor(answered(/Done\./), 5000, "allowed run answered");
-    assert.equal(tools(c)[0].title, "$ echo out");
-    assert.equal(tools(c)[0].status, "done");
-    assert.equal(tools(c)[0].detail.exitCode, 0);
-    await c.waitFor((x: any) => x.state.usage?.cost === 0.02, 3000, "the session's spend");
+    let r = await run(c, "shell echo out", "once");
+    assert.equal(r.tool.title, "$ echo out");
+    assert.deepEqual([r.card.title, r.card.status, r.card.detail.exitCode], ["$ echo out", "done", 0]);
+    r = await run(c, "fail make test", "once");
+    assert.deepEqual([r.card.title, r.card.status, r.card.detail.exitCode], ["$ make test", "error", 2]);
 
-    await c.req("send", { text: "fail make test" });
-    await c.waitFor((x: any) => idle(x) && tools(x).length === 2, 5000, "the failing shell ran");
-    assert.equal(tools(c)[1].detail.exitCode, 2);
-    assert.equal(tools(c)[1].status, "error", "a shell that fails is a failed card, though OpenCode completes the call");
+    r = await run(c, "edit", "once");
+    assert.equal(r.tool.title, "Edit a.txt");
+    assert.deepEqual([r.tool.detail.added, r.tool.detail.removed], [1, 1], "the approval shows the change");
+    assert.equal(r.card.title, "Edit a.txt");
+    assert.match(r.card.detail.diff, /@@ -7,2 \+7,2 @@/, "the real patch, with its place in the file");
 
-    await c.req("send", { text: "ask rm -rf build" });
-    await c.waitFor(asked, 5000, "the second approval");
-    await c.req("dialog_answer", { dialog: c.state.dialog.id, choice: "reject" });
-    await c.waitFor((x: any) => idle(x) && tools(x).length === 3, 5000, "the rejected run ended");
-    assert.equal(tools(c)[2].title, "$ rm -rf build");
-    assert.equal(tools(c)[2].status, "declined", "a declined call, not a failed one");
+    r = await run(c, "patch", "once");
+    assert.equal(r.tool.title, "Edit a.txt (+1)", "the approval says there is another file");
+    assert.deepEqual([r.tool.detail.added, r.tool.detail.removed], [2, 1], "and shows both files' changes");
+    assert.match(JSON.stringify(r.tool.detail.diffLines), /b\.txt.*bee/);
+    assert.equal(r.card.title, "Edit a.txt (+1)");
+    assert.match(r.card.detail.diff, /TWO[^]*b\.txt[^]*bee/);
 
-    await c.req("send", { text: "edit" });
-    await c.waitFor(asked, 5000, "the edit's approval");
-    assert.equal(c.state.dialog.tool.title, "Edit /w/a.txt");
-    assert.equal(c.state.dialog.tool.detail.added, 1, "the approval shows the patch");
-    await c.req("dialog_answer", { dialog: c.state.dialog.id, choice: "once" });
-    await c.waitFor((x: any) => idle(x) && tools(x).length === 4, 5000, "the edit ran");
-    assert.equal(tools(c)[3].title, "Edit /w/a.txt");
-    assert.match(JSON.stringify(tools(c)[3].detail), /new line/);
+    r = await run(c, "subagent");
+    assert.equal(r.card.title, "Agent Look around");
+    assert.equal(r.card.detail.agentType, "general");
+
+    r = await run(c, "v1");
+    assert.equal(r.card.title, "$ echo old");
+    const edit = tools(c).at(-1);
+    assert.equal(edit.title, "Edit a.txt");
+    assert.match(edit.detail.diff, /ONE/);
     assert.deepEqual(errors(c), []);
     h.artifact("opencode-tools");
   } finally {
@@ -70,30 +80,119 @@ test("opencode: approvals and cards show what a call does, though its input come
   }
 });
 
-test("opencode: the session is locked beside OpenCode's data; /resume reopens it with its cards; /tui runs `opencode --session <id>`", async () => {
+test("opencode: a call the person rejects, or a rule blocks, is declined; a file's own permission error is a failure", async () => {
+  const h = await start("opencode-declined");
+  try {
+    const c = h.client;
+    const rejected = (await run(c, "shell rm -rf build", "reject")).card;
+    assert.deepEqual([rejected.title, rejected.status], ["$ rm -rf build", "declined"]);
+    const blocked = (await run(c, "push")).card;
+    assert.deepEqual([blocked.title, blocked.status], ["$ git push origin", "declined"]);
+    assert.equal((await run(c, "locked")).card.status, "error");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("opencode: model (picked, and typed by its own id), effort and mode change; a to-do list is the chat's plan", async () => {
+  const h = await start("opencode-settings");
+  try {
+    const c = h.client;
+    assert.equal(c.state.model?.id, "fake/fast");
+    await c.req("set_model", { model: "opencode/fake/slow" }); // the picker's
+    await c.waitFor((x: any) => x.state.model?.id === "fake/slow", 3000, "picked");
+    await c.req("set_model", { model: "fake/fast" }); // /model fake/fast
+    await c.waitFor((x: any) => x.state.model?.id === "fake/fast", 3000, "typed");
+    assert.deepEqual(c.state.capabilities.thinkingLevels, ["low", "high", "default"]);
+    await c.req("set_thinking", { level: "high" });
+    await c.waitFor((x: any) => x.state.thinking === "high", 3000, "effort");
+    assert.deepEqual(c.state.capabilities.permissionModes.map((m: any) => m.id), ["build", "plan"]);
+    await c.req("set_permission_mode", { mode: "plan" });
+    await c.waitFor((x: any) => x.state.permissionMode === "plan", 3000, "mode");
+
+    await run(c, "todo");
+    assert.deepEqual(strip(c), [["First", "completed"], ["Second", "in_progress"], ["Third", "pending"]]);
+    await c.waitFor((x: any) => x.state.usage?.cost === 0.02, 3000, "the session's spend");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("opencode: a sub-agent's words stay out of the answer, and what OpenCode says by itself right after the turn is a message of its own", async () => {
+  const h = await start("opencode-subagent");
+  try {
+    const c = h.client;
+    await c.req("send", { text: "subagent" });
+    await c.waitFor((x: any) => idle(x) && answers(x).includes("Done."), 5000, "the late message");
+    assert.deepEqual(answers(c), ["The child is off.", "Done."]);
+    assert.ok(!JSON.stringify(c.items).includes("kid-thought"));
+    const first = c.state.sessionFile as string;
+    await c.req("new_session");
+    await c.waitFor((x: any) => idle(x) && !tools(x).length, 5000, "new session");
+    await c.req("switch_session", { path: first });
+    await c.waitFor((x: any) => tools(x).length === 1, 5000, "history");
+    assert.deepEqual(answers(c), ["The child is off.", "Done."], "the same after /resume");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("opencode: work it goes on with by itself after a background shell: the chat says so once, closes the message, loses no later text, and takes the next prompt", async () => {
+  const h = await start("opencode-background");
+  try {
+    const c = h.client;
+    const { card } = await run(c, "background");
+    assert.equal(card.detail.exitCode, null, "still running: no exit code");
+    await c.waitFor((x: any) => x.items.some((i: any) => i.text === "Late one." && i.streaming), 3000, "it writes by itself");
+    assert.equal(own(c).length, 1);
+    await c.waitFor((x: any) => x.items.some((i: any) => i.text === "Late one." && !i.streaming), 5000, "closed with no prompt after it");
+    await h.waitTranscript(/Late one\./);
+    await c.waitFor((x: any) => answers(x).includes("And more."), 5000, "text after a pause longer than the limit");
+    assert.equal(own(c).length, 1, "said once");
+    assert.equal(c.state.phase, "idle");
+
+    await c.req("send", { text: "hello" });
+    await c.waitFor((x: any) => idle(x) && answers(x).includes("Echo: hello"), 5000, "the next prompt");
+    assert.deepEqual(answers(c), ["Started it.", "Late one.", "And more.", "Echo: hello"]);
+    assert.ok(c.items.every((i: any) => !i.streaming));
+    assert.deepEqual(errors(c), []);
+    h.artifact("opencode-background");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("opencode: the session is locked beside OpenCode's data; /resume lists no sub-agent's and names another folder's; /tui runs `opencode --session <id>`", async () => {
   const h = await start("opencode-resume");
   try {
     const c = h.client;
-    await c.req("send", { text: "fail make test" });
-    await c.waitFor(answered(/Done\./), 5000, "answered");
+    await run(c, "subagent");
+    await run(c, "fail make test", "once");
     const first = c.state.sessionFile as string;
-    assert.equal(first, join(h.opts.env!.HOME!, ".local", "share", "opencode", "herdr-chat", "ses_fake1"));
+    const dir = join(h.opts.env!.HOME!, ".local", "share", "opencode", "herdr-chat");
+    assert.equal(first, join(dir, "ses_fake1"));
     assert.ok(existsSync(lockPath(first)), "the chat's lock is beside OpenCode's data");
 
     await c.req("new_session");
     await c.waitFor((x: any) => idle(x) && x.state.sessionFile === null && !tools(x).length, 5000, "new session");
-    let list = await c.req("sessions", { scope: "cwd" });
+    let list = await c.req("sessions", { scope: "all" });
     for (let i = 0; list.loading && i < 50; i++) {
       await sleep(50);
-      list = await c.req("sessions", { scope: "cwd" });
+      list = await c.req("sessions", { scope: "all" });
     }
-    assert.ok(list.sessions.some((s: any) => s.path === first), "the first session is listed");
+    const paths = list.sessions.map((s: any) => s.path);
+    assert.ok(paths.includes(first) && !paths.some((p: string) => p.includes("ses_child")), JSON.stringify(paths));
+
+    await assert.rejects(c.req("switch_session", { path: join(dir, "ses_elsewhere") }), /belongs to \/somewhere\/else: open a chat in that folder/);
+    await c.req("send", { text: "still here" });
+    await c.waitFor((x: any) => idle(x) && answers(x).includes("Echo: still here"), 5000, "the chat goes on");
+
     await c.req("switch_session", { path: first });
-    await c.waitFor((x: any) => tools(x).length === 1, 5000, "history");
-    assert.equal(tools(c)[0].title, "$ make test", "a replayed card has its command too");
-    assert.equal(tools(c)[0].detail.exitCode, 2);
-    assert.equal(tools(c)[0].status, "error", "and is still a failed one");
+    await c.waitFor((x: any) => tools(x).length === 2, 5000, "history");
+    const card = tools(c)[1];
+    assert.deepEqual([card.title, card.status, card.detail.exitCode], ["$ make test", "error", 2], "a replayed card is the live one");
     assert.equal(c.state.sessionFile, first);
+    assert.equal(own(c).length, 0, "a replay isn't work of its own");
 
     const { argv } = await c.req("handoff");
     assert.deepEqual(argv.slice(-2), ["--session", "ses_fake1"], argv.join(" "));

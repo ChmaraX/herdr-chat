@@ -1,31 +1,56 @@
-// OpenCode's tools, by its own names (lowercase; camelCase args: filePath, oldString, newString). Its native result is
-// `{output, metadata}`: a shell's exit code is `metadata.exit`, an edit's real patch `metadata.diff`. An edit's approval
-// carries the patch too (`filepath`, `diff`). The ones without a card of their own (todowrite, skill…) are generic cards.
-import { diffFromEdits, num, str, type ToolMap } from "../../tools.ts";
+// OpenCode's tools, by version 2's names (shell, patch, subagent; `path`) and version 1's (bash, apply_patch, task;
+// `filePath`), which version 2 still replays from older sessions. Its native result is `{metadata}`: a shell's exit
+// code is `exit`, an edit's real patch `files[].patch` (version 1: `diff`). The ones without a card of their own
+// (todowrite, skill…) are generic cards.
+import { diffFromEdits, firstLine, num, str, type ToolMap } from "../../tools.ts";
 
-const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/m;
+const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm;
+
+/** A patch call's text as a diff the chat can draw: its file lines stay as headers; an added file, which has no `@@`, gets one. */
+function diffFromPatch(patch: string): string {
+  return patch.split("\n")
+    .filter((l) => !/^\*\*\* (Begin|End) Patch$/.test(l))
+    .flatMap((l) => (l.startsWith("*** Add File: ") ? [l, "@@ -0,0 +1 @@"] : [l]))
+    .join("\n");
+}
 
 export const OPENCODE_TOOLS: ToolMap = {
   names: {
-    bash: "bash",
+    shell: "bash", bash: "bash",
     read: "read",
-    edit: "edit", apply_patch: "edit",
+    edit: "edit", patch: "edit", apply_patch: "edit",
     write: "write",
     grep: "search", glob: "search", list: "search",
     webfetch: "web_fetch", websearch: "web_search",
-    task: "agent",
+    subagent: "agent", task: "agent",
   },
   present(name, a, rel) {
-    if (name !== "edit" && name !== "apply_patch") return null;
-    const path = str(a.filePath) ?? PATCH_FILE.exec(str(a.patchText) ?? "")?.[1] ?? str(a.filepath) ?? "";
-    const diff = str(a.diff) ?? diffFromEdits(rel(path), { old_string: a.oldString, new_string: a.newString });
-    return { title: `Edit ${rel(path)}`, detail: { type: "edit", path, diff } };
+    if (name === "patch" || name === "apply_patch") {
+      const patch = str(a.patchText) ?? "";
+      const files = [...patch.matchAll(PATCH_FILE)].map((m) => m[1]!);
+      const path = files[0] ?? "";
+      const more = files.length > 1 ? ` (+${files.length - 1})` : "";
+      return { title: `Edit ${rel(path)}${more}`, detail: { type: "edit", path, diff: patch ? diffFromPatch(patch) : null } };
+    }
+    if (name === "edit") {
+      const path = str(a.path) ?? str(a.filePath) ?? "";
+      const diff = str(a.diff) ?? diffFromEdits(rel(path), { old_string: a.oldString, new_string: a.newString });
+      return { title: `Edit ${rel(path)}`, detail: { type: "edit", path, diff } };
+    }
+    if (name === "subagent") {
+      const description = str(a.description) ?? str(a.prompt) ?? "";
+      const agentType = str(a.agent);
+      return { title: `Agent ${firstLine(description, 80)}`.trim(), detail: { type: "agent", description, ...(agentType ? { agentType } : {}) } };
+    }
+    return null;
   },
   exitCode(r) {
-    return r.metadata && "exit" in r.metadata ? num(r.metadata.exit) ?? null : undefined;
+    if (r.metadata && "exit" in r.metadata) return num(r.metadata.exit) ?? null;
+    return r.metadata?.status === "running" ? null : undefined; // moved to the background: no exit code yet
   },
   applyResult(detail, r) {
-    const diff = str(r.metadata?.diff);
+    const files: { patch?: unknown }[] = Array.isArray(r.metadata?.files) ? r.metadata.files : [];
+    const diff = str(r.metadata?.diff) ?? files.map((f) => str(f?.patch) ?? "").join("");
     return diff && detail.type === "edit" ? { ...detail, diff } : undefined;
   },
 };

@@ -28,9 +28,13 @@ host core (provider-neutral)
 
 An agent that speaks ACP is a profile of the one ACP adapter (`AcpProfile` in `acp/adapter.ts`): its name,
 where its sessions live, its TUI's argv, its tools, whether it reports cost, and its own hooks: what it says in tool
-calls its own way (`toolMeta`: its name for the tool, a declined call, a shell's exit code), a rewrite of its reply text as it streams (`replyText`:
+calls its own way (`toolMeta`: its name for the tool, a declined call, a shell's exit code, a to-do list), a rewrite of its reply text as it streams (`replyText`:
 Devin's `<ref_file/>` tags as links), and the load error that means another process has the session
-(`sessionBusy`). What ACP says is read the ACP way
+(`sessionBusy`) or that it belongs to another folder (`sessionFolder`). Three more are OpenCode's only: the mark of a
+sub-agent's session and updates (`childKey`), message ids that tell its messages apart (`messageIds`), and work it
+goes on with by itself (`worksUnprompted`). It never says that such work is over, so it isn't a run to the core: the
+chat says once that OpenCode works on its own, and closes the message after 3 s of quiet (later text is the next
+message). The phase stays idle, and Esc doesn't reach it: `session/cancel` stops only a prompt. What ACP says is read the ACP way
 for all of them: a config option is found by its id or its category (`model`, `thought_level`, `mode`) and set
 by the agent's own id for it, and commands an agent sends after its session opened reach the menu
 (`commands_changed`).
@@ -96,7 +100,7 @@ What else differs, from each agent's own mechanism, not from the chat:
 | Another process on the session | the lock extension | its `~/.claude/sessions` registry (`sessionHolder`) | its "active writer" error | none (the chat's lock only) | none (the chat's lock only) | its "already open in another process" error on load (`sessionBusy`) | none (the chat's lock only) |
 | The chat follows a session switch made in `/tui` | yes (the lock extension's hand-off file) | no | no | no | no | no | no |
 | Continue as chat: the TUI's session (`tui.ts`) | the lock extension's label | its `~/.claude/sessions/<pid>.json` | the rollout it has open, else the newest in its folder | the conversation database it has open (none on Windows: no open-file list) | the session file it has open, else the newest in its folder (the header's `cwd`) since it started | not offered: its sessions share one database (`sessions.db`), so no open file names the TUI's | not offered, as Devin: one database |
-| The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork | ACP `plan` updates, each one replaces the plan | the same (ACP) | the same (ACP) | the same (ACP) |
+| The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork | ACP `plan` updates, each one replaces the plan | the same (ACP) | the same (ACP) | `todowrite`'s result; a sub-agent's is left out |
 
 ### Usage limits
 

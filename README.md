@@ -180,8 +180,10 @@ stay). `limits: false` hides the usage limits under the composer.
 - **Continue as chat on Codex guesses the session** when Codex runs on its
   shared daemon (the default): the newest session in that folder. With
   `codex --no-daemon` it's exact.
-- **OpenCode: experimental.** Built and tested against a stand-in, not yet
-  against the real `opencode` CLI; please report what breaks.
+- **OpenCode: experimental.** Made for version 2, and tried on Linux only, with a
+  stand-in model; please report what breaks. When a background command or
+  sub-agent ends, OpenCode goes on by itself. The chat shows what it writes and
+  says so, but it can't tell when that work is done, and Esc doesn't stop it.
 - **Codex reports no cost**, so its meter shows tokens only.
 - **Not in the command palette.** Use the keys.
 

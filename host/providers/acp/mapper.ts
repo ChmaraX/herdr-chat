@@ -16,10 +16,11 @@ type Rec = Record<string, any>;
 /** Rewrites an agent's reply text as it streams. `push` returns what can show now; `flush`, at the block's end, the rest. */
 export type TextFilter = { push(text: string): string; flush(): string };
 
-/** What an agent says in a tool call its own way (its `_meta`, its native result): its name for the tool, a call the person declined, a shell's exit code. */
-export type ToolMeta = (u: Rec) => { name?: string; declined?: boolean; exitCode?: number };
+/** What an agent says in a tool call its own way (its `_meta`, its native result): its name for the tool, a call the person declined, a shell's exit code, the to-do list the call set (entries as ACP's `plan`). */
+export type ToolMeta = (u: Rec) => { name?: string; declined?: boolean; exitCode?: number; plan?: unknown[] };
 
-export type MapperOptions = { toolMeta?: ToolMeta; replyText?: () => TextFilter };
+/** `messageIds`: a chunk with another `messageId` starts a message of its own. */
+export type MapperOptions = { toolMeta?: ToolMeta; replyText?: () => TextFilter; messageIds?: boolean };
 
 /** Extract text and image blocks from ACP tool_call_update `content` and `rawOutput`. */
 export function extractToolOutput(u: Rec): { output: string; images: ImageBlock[] } {
@@ -124,10 +125,18 @@ function mapPlanStatus(status: unknown): PlanStep["status"] {
   return "pending";
 }
 
+function planSteps(entries: unknown[]): PlanStep[] {
+  return (entries as Rec[])
+    .map((e) => ({ text: str(e?.content) ?? str(e?.text) ?? "", status: mapPlanStatus(e?.status) }))
+    .filter((s) => s.text.length > 0);
+}
+
 export class AcpMapper {
   private opts: MapperOptions;
   private text: TextFilter | null;
   private inAssistant = false;
+  /** The open message's id, with `messageIds`. */
+  private messageId: string | null = null;
   private nextIndex = 0;
   private openBlock: { index: number; kind: "text" | "thinking" } | null = null;
   private blocks: (AssistantBlock | null)[] = [];
@@ -148,6 +157,7 @@ export class AcpMapper {
 
   reset(): void {
     this.text = this.opts.replyText?.() ?? null;
+    this.messageId = null;
     this.inAssistant = false;
     this.nextIndex = 0;
     this.openBlock = null;
@@ -198,8 +208,8 @@ export class AcpMapper {
     });
   }
 
-  /** Flush any open replay/turn state when a turn ends or history replay completes. */
-  finishTurn(opts: { stopReason?: StopReason; error?: string; model?: string; usage?: Usage } = {}): NormalizedEvent[] {
+  /** Flush any open replay/turn state when a turn ends or history replay completes. `at`: when it ended, if not now. */
+  finishTurn(opts: { stopReason?: StopReason; error?: string; model?: string; usage?: Usage; at?: number } = {}): NormalizedEvent[] {
     const out: NormalizedEvent[] = [];
     this.flushPendingUser(out);
     if (!this.inAssistant) {
@@ -217,7 +227,7 @@ export class AcpMapper {
       return out;
     }
     this.closeOpenBlock(out);
-    const durationMs = this.turnStartAt !== null ? Math.max(0, Date.now() - this.turnStartAt) : undefined;
+    const durationMs = this.turnStartAt !== null ? Math.max(0, (opts.at ?? Date.now()) - this.turnStartAt) : undefined;
     out.push({
       type: "assistant_end",
       content: this.blocks,
@@ -228,6 +238,7 @@ export class AcpMapper {
       ...(durationMs !== undefined ? { durationMs } : {}),
     });
     this.inAssistant = false;
+    this.messageId = null;
     this.nextIndex = 0;
     this.openBlock = null;
     this.blocks = [];
@@ -235,8 +246,8 @@ export class AcpMapper {
     return out;
   }
 
-  /** Map one ACP `session/update` payload to NormalizedEvents. */
-  onUpdate(u: Rec, opts: { replay?: boolean; model?: string } = {}): NormalizedEvent[] {
+  /** Map one ACP `session/update` payload to NormalizedEvents. `child`: a sub-agent's, whose to-do list isn't the chat's. */
+  onUpdate(u: Rec, opts: { replay?: boolean; model?: string; child?: boolean } = {}): NormalizedEvent[] {
     const out: NormalizedEvent[] = [];
     const kind = str(u.sessionUpdate);
     if (!kind) return out;
@@ -263,6 +274,10 @@ export class AcpMapper {
         const c = u.content as Rec | undefined;
         const raw = c?.type === "text" && typeof c.text === "string" ? c.text : "";
         if (!raw) break;
+        // A thought's id is its message's with a suffix ("msg_1:reasoning:0").
+        const id = this.opts.messageIds ? str(u.messageId)?.split(":")[0] : undefined;
+        if (id && this.messageId && id !== this.messageId) out.push(...this.finishTurn({ stopReason: "stop", model: opts.model }));
+        if (id) this.messageId = id;
         this.ensureAssistant(out);
         if (this.openBlock && this.openBlock.kind !== blockKind) {
           this.closeOpenBlock(out);
@@ -330,6 +345,7 @@ export class AcpMapper {
           if (entry.ended) break;
           entry.ended = true;
           out.push(toolEnded(u, status, callId, name, args, { output, images }, meta));
+          if (meta.plan && !opts.child) out.push({ type: "plan", steps: planSteps(meta.plan) });
         } else if (output) {
           out.push({ type: "tool_progress", callId, name, args, output });
         }
@@ -337,11 +353,7 @@ export class AcpMapper {
       }
 
       case "plan": {
-        const entries = Array.isArray(u.entries) ? (u.entries as Rec[]) : [];
-        const steps: PlanStep[] = entries
-          .map((e) => ({ text: str(e?.content) ?? str(e?.text) ?? "", status: mapPlanStatus(e?.status) }))
-          .filter((s) => s.text.length > 0);
-        out.push({ type: "plan", steps });
+        out.push({ type: "plan", steps: planSteps(Array.isArray(u.entries) ? u.entries : []) });
         break;
       }
 

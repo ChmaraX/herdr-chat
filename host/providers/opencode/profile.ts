@@ -1,17 +1,23 @@
-// OpenCode (`opencode acp`): its profile for the shared ACP adapter (../acp/adapter.ts), OpenCode's own ways:
+// OpenCode (`opencode acp`): its profile for the shared ACP adapter (../acp/adapter.ts), OpenCode's own ways, as
+// version 2.7.0 sends them:
 // - Every session lives in one database, so no file is a session's own: the chat locks a path of its own per session
-//   (sessions.ts). Its TUI opens one with `opencode --session <id>`.
-// - A tool call opens with the tool's name as its title and no input; the input comes with its updates.
+//   (sessions.ts). Its TUI opens one with `opencode --session <id>`. It loads a session only in the session's folder.
+// - A tool call opens with little or no input; the input comes with its updates.
 // - A call the person rejected, or a rule of theirs blocked, is a failed one that says so in its error.
-// - A shell that fails is a completed call, its exit code in the result's metadata.
+// - A shell that fails is a completed call, its exit code in the result's metadata; a to-do list is there too
+//   (`todowrite`), never an ACP `plan`.
 // - Its modes are its primary agents (build, plan, the person's own), which come with the session, as its models do.
+// - Sub-agents and background shells outlive the turn that started them. When one ends, OpenCode goes on by itself:
+//   plain updates with no prompt running, and nothing that says it is done. session/cancel stops only a prompt.
 // - It reports the session's spend (`usage_update.cost`).
 import type { AcpProfile } from "../acp/adapter.ts";
-import { num } from "../../tools.ts";
+import { num, str } from "../../tools.ts";
 import { OPENCODE_TOOLS } from "./tools.ts";
 import { opencodeSessionIdOf, opencodeSessionPaths } from "./sessions.ts";
 
-const DECLINED = /^The user (rejected permission|has specified a rule which prevents)/;
+// "Permission denied: shell" is a rule's (the action's bare name); with a path it is a file's error, not a refusal.
+// The first two are version 1's, in its sessions.
+const DECLINED = /^(The user (rejected permission|has specified a rule which prevents|declined this tool call)|Permission denied: [\w-]+$)/;
 
 export const OPENCODE_PROFILE: AcpProfile = {
   id: "opencode",
@@ -24,8 +30,16 @@ export const OPENCODE_PROFILE: AcpProfile = {
   sessionFiles: opencodeSessionPaths,
   sessionIdOf: opencodeSessionIdOf,
   tuiArgs: (id) => ["--session", id],
-  toolMeta: (u) => ({
-    declined: u.status === "failed" && DECLINED.test(String(u.rawOutput?.error ?? "")),
-    exitCode: num(u.rawOutput?.metadata?.exit),
-  }),
+  toolMeta: (u) => {
+    const todos = u.rawOutput?.metadata?.todos;
+    return {
+      declined: u.status === "failed" && DECLINED.test(String(u.rawOutput?.error ?? "")),
+      exitCode: num(u.rawOutput?.metadata?.exit),
+      ...(Array.isArray(todos) ? { plan: todos } : {}),
+    };
+  },
+  sessionFolder: (data) => str(data.directory),
+  childKey: "opencode/child-session",
+  messageIds: true,
+  worksUnprompted: true,
 };
