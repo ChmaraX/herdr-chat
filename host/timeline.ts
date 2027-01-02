@@ -576,8 +576,8 @@ export class Timeline {
     this.msgs.delete(this.msgKey);
   }
 
-  /** Closes whatever is still open after a run ends (abort, crash, lost records). `agent` names it in notes. */
-  closeOpen(reason: "aborted" | "exited" | "settled", agent: string): void {
+  /** Closes whatever is still open after a run ends (abort, crash, lost records). `agent` names it in notes; `running`: the calls that go on. */
+  closeOpen(reason: "aborted" | "exited" | "settled", agent: string, running: string[] = []): void {
     for (const it of this.items) {
       if ((it.kind === "assistant" || it.kind === "thinking") && it.streaming) {
         it.streaming = false;
@@ -586,7 +586,7 @@ export class Timeline {
           if (reason === "exited") it.error = `${agent} exited`;
         }
         this.dirty.add(it.id);
-      } else if (it.kind === "tool" && (it.status === "pending" || it.status === "running")) {
+      } else if (it.kind === "tool" && (it.status === "pending" || it.status === "running") && !running.includes(it.toolCallId)) {
         it.status = "error";
         const note = reason === "exited" ? `${agent} exited before this tool finished.` : reason === "aborted" ? "Aborted." : "This tool did not report a result.";
         this.setToolOutput(it, (this.fullOutput.get(it.id) ?? it.output) + (it.output ? "\n" : "") + note);

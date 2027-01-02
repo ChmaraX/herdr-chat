@@ -11,7 +11,7 @@ import type { ToolMap } from "../tools.ts";
 export type { ToolDetail, UserSource, StopReason, Usage, PlanStep };
 
 /** Provider ids. The core treats this as an opaque string; these are the known ones. */
-export type ProviderId = "pi" | "claude" | "codex" | "agy" | "omp" | "devin" | (string & {});
+export type ProviderId = "pi" | "claude" | "codex" | "agy" | "omp" | "devin" | "opencode" | (string & {});
 
 /** Base64 image content, as it arrives from the agent. The core saves it to a file. */
 export type ImageBlock = { data: string; mimeType: string };
@@ -93,6 +93,8 @@ export type Ask =
       /** What will run. The core classifies it like a tool card header. */
       tool?: { name: string; args?: unknown; callId?: string };
       choices: PermissionChoice[];
+      /** Asked by work that outlives the run: the run's end doesn't cancel it. */
+      background?: true;
       timeoutAt?: number;
     }
   | { id: string; kind: "questions"; title: string; questions: Question[]; timeoutAt?: number };
@@ -125,8 +127,8 @@ export type NormalizedEvent = Common &
     // ---- run
     /** A run began. The core decides whether it was prompted or autonomous. */
     | { type: "run_started" }
-    /** The run is over: nothing is running or queued. */
-    | { type: "run_settled"; aborted: boolean }
+    /** The run is over: nothing is running or queued, but the calls in `running` (callIds), which go on in the background. */
+    | { type: "run_settled"; aborted: boolean; running?: string[] }
     /** Why an autonomous run started ("Started by …"); shown once per run. */
     | { type: "run_cause"; text: string }
     /** One model turn inside the run ended (the core refreshes usage). */

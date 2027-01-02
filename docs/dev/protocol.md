@@ -606,7 +606,7 @@ Which steers can be taken back, per provider (`ProviderAdapter.canRemoveQueued` 
 | Pi | `clear_queue`, then the others re-sent as steers, in order | every entry of Pi's queue is the host's (it has their text and images) |
 | Claude Code | `control cancel_async_message {message_uuid}` | until the CLI dequeues it (`cancelled: false` → "Too late") |
 | Codex | no: `turn/steer` has no way back | never; only a follow-up the adapter holds (sent while compacting or between turns) |
-| Antigravity, omp, Devin | take no steers (`capabilities.steer: false`): every message sent mid-run is a held follow-up, `queue_move` to steer is refused | always, as a held follow-up |
+| Antigravity, omp, Devin, OpenCode | take no steers (`capabilities.steer: false`): every message sent mid-run is a held follow-up, `queue_move` to steer is refused | always, as a held follow-up |
 
 Held follow-ups can always be taken back.
 
@@ -627,9 +627,9 @@ finds and treats it ([research/subagent-chat.md](research/subagent-chat.md)).
 
 ### The host as a sub-agent: `herdr-chat-host run`
 
-`bin/herdr-chat-subagent [--provider pi|claude|codex|agy|omp|devin] [--session <f>] [--cwd <d>] [-- <agent args>]`
+`bin/herdr-chat-subagent [--provider pi|claude|codex|agy|omp|devin|opencode] [--session <f>] [--cwd <d>] [-- <agent args>]`
 (= `herdr-chat-host run …`) is what a parent agent's `hc run` starts, directly or
-through the hc templates `pi-chat`, `claude-chat`, `codex-chat`, `agy-chat`, `omp-chat`, `devin-chat`. It `serve`s with:
+through the hc templates `pi-chat`, `claude-chat`, `codex-chat`, `agy-chat`, `omp-chat`, `devin-chat`, `opencode-chat`. It `serve`s with:
 
 - `--chat c-<8 hex>`: a fresh id each time (`--chat` is refused: a known id resumes that chat's session);
 - `--state-dir ${HERDR_APP_HOME:-~/.config/herdr-app}/data/herdr-chat`, where the mod reads the registry;
@@ -765,7 +765,7 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
   - Claude Code: every `rate_limit_event`'s `rate_limit_info.unifiedWindows` (`five_hour`, `seven_day`, `seven_day_overage_included`, in that order; any other after them, by name). Claude Code sends one when a window's rounded percentage, reset, status or threshold moves, after the first response carrying the headers. A record without `unifiedWindows` (an API key, Bedrock or Vertex; a Claude Code before them), or with windows none of which has a numeric `utilization`, keeps the last report; an empty `unifiedWindows` (the account tracks none) clears it. A `rejected` status still adds the warning notice.
   - Codex: `account/rateLimits/updated`'s `primary` and `secondary`, labelled by `windowDurationMins` (under a day in hours, 7 days `week`, else days). Only the account's own bucket (`limitId` `codex` or none): another bucket (a per-model one, `limitName`) is ignored, so it can't replace the account's numbers under the same labels. They used to be the `codex-limits` status, which a mod never showed: Codex has no extension UI.
   - Pi: none. It has no limits of its own, and no Pi or provider contract reports them. No chip.
-  - Antigravity, omp, Devin and any other ACP agent: none (ACP has no usage report). No chip.
+  - Antigravity, omp, Devin, OpenCode and any other ACP agent: none (ACP has no usage report). No chip.
 - **The mod.** A chip after the context meter, at the full tier only, for the windows whose `resetsAt` hasn't passed (one that has is gone at the next redraw: its number is the old window's): two as `5h 12% · week 57%` when they fit after the chips before it (`chrome.js` `fitLimits`): the first two, or the first and the most used one when that isn't among them (a third window at 95 % is never hidden). Else the most used alone, else no chip. Dim, amber past 75 %, red past 90 % of the most used window (the ring's colours; it is always one of those shown). The limits and the statuses fit inside the same right-hand reserve (`FOOTER_RESERVE`), so a chip that doesn't fit is dropped, not clipped. Its tooltip says where the numbers come from and when each window starts over: `Usage limits from Claude Code · 5h: 12% used, resets 14:32 · week: 57% used, resets Fri 10:00`. `footerChips` (the dump) has `limits` only when the chip is drawn, and `footerLimits` has its `{text, tip}`.
 - **A narrow footer.** The limits go first: two windows, then the most used one, then none (they also go below the full tier). Then the cost (gone at md), and the context meter last (a bare ring from sm). Extension statuses take what's left after all of them, and a chip added before the limits (PR #81's prompt-cache countdown) adds its width to what they must fit after (`chrome.js` `chipsW`).
 - **Hiding the cost or the limits.** The person's settings.json `"cost": false` hides the cost: the footer's chip and tooltip, and each run's footer row (`main.js` `costShown()`). `"limits": false` hides the limits chip (`limitsShown()`; none before the settings are read, so a restored chat's chip doesn't flash). Both come from the config the chat already reads (`update.js` `Updater.cfg`, `connection.js` `readConfig`: when the chat opens and on each host welcome). Mod only, no wire change.

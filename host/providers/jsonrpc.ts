@@ -14,8 +14,11 @@ export type RequestId = number | string;
 export class RpcError extends AgentError {
   method: string;
   code: number | null;
-  constructor(method: string, message: string, code: number | null = null, exited = false) {
+  /** The error's own details, as the agent sent them. */
+  data: unknown;
+  constructor(method: string, message: string, code: number | null = null, exited = false, data?: unknown) {
     super(message, exited);
+    this.data = data;
     this.method = method;
     this.code = code;
   }
@@ -131,7 +134,7 @@ export class JsonRpcProcess {
       const p = this.pending.get(m.id)!;
       this.pending.delete(m.id);
       if (p.timer) clearTimeout(p.timer);
-      if (m.error) p.reject(new RpcError(p.method, String(m.error.message ?? `${p.method} failed`), typeof m.error.code === "number" ? m.error.code : null));
+      if (m.error) p.reject(new RpcError(p.method, String(m.error.message ?? `${p.method} failed`), typeof m.error.code === "number" ? m.error.code : null, false, m.error.data));
       else p.resolve(m.result);
       return;
     }

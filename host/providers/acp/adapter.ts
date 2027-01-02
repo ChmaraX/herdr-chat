@@ -1,9 +1,9 @@
-// An agent that speaks ACP (`<agent> acp`: JSON-RPC 2.0 over stdio, one per chat): Antigravity, omp, Devin.
+// An agent that speaks ACP (`<agent> acp`: JSON-RPC 2.0 over stdio, one per chat): Antigravity, omp, Devin, OpenCode.
 // Uses the person's own CLI and login; streams text and thinking, tool cards, interactive permissions,
 // model/effort/mode pickers, /resume via session/list + session/load, images, and /tui. What differs per
 // agent (its name, where its sessions live, its TUI's argv, its tools) is its AcpProfile.
 import { AcpProcess, AcpRpcError, type RequestId } from "./rpc.ts";
-import { AcpMapper, mapStopReason, mapUsage, type TextFilter, type ToolMeta } from "./mapper.ts";
+import { AcpMapper, mapStopReason, mapUsage, type CompactionMeta, type TextFilter, type ToolMeta } from "./mapper.ts";
 import { agentEnv } from "../env.ts";
 import { num, str, type ToolMap } from "../../tools.ts";
 import { AgentError } from "../types.ts";
@@ -61,18 +61,41 @@ export type AcpProfile = {
   tuiArgs(id: string): string[];
   /** The person's own defaults the agent's ACP mode doesn't apply itself, applied to a new session. */
   defaults?(): { model?: string; agentMode?: string };
-  /** What the agent says about a tool call in its own `_meta` (its name for the tool, a declined call). */
+  /** What the agent says about a tool call its own way (its name for the tool, a declined call, a shell's exit code, a to-do list, a sub-agent's session). */
   toolMeta?: ToolMeta;
+  /** What it says of a compaction in a `session_info_update`. */
+  compaction?: CompactionMeta;
   /** A rewrite of its reply text as it streams (its own markup shown as Markdown), one per turn. */
   replyText?(): TextFilter;
   /** A session/load error that means another process has the session open (the chat shows the conflict). */
   sessionBusy?: RegExp;
+  /** From a refused session/load's error data: the folder the session belongs to, when that is why. */
+  sessionFolder?(data: Rec): string | undefined;
+  /** The `_meta` key on a sub-agent's session (session/list) and on its updates in the parent's. */
+  childKey?: string;
+  /** What the chat asks of it at `initialize`, its own way (`clientCapabilities._meta`). */
+  clientMeta?: Rec;
+  /** A notification of its own about a sub-agent: its update, as the `session/update` of the chat's session it belongs to, or `ended`, the sub-agent's session that is done. */
+  childUpdate?(method: string, params: Rec): { sessionId: unknown; update?: unknown; ended?: string } | undefined;
+  /** Its chunks' `messageId` tells its messages apart. */
+  messageIds?: boolean;
+  /** It may go on by itself with no prompt running, and says neither that it does nor when it's done (see ownWork). */
+  worksUnprompted?: boolean;
 };
+
+/** The updates that are an agent's work, not news about the session. */
+const WORK = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"]);
+/** How long an unprompted message may be quiet before it is closed. Too short only splits it: what comes later is shown as the next one. */
+const OWN_QUIET_MS = 3000;
 
 type PendingAsk = { rpcId: RequestId; optionIds: Set<string> };
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function isRec(v: unknown): v is Rec {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 function mapPermissionKind(kind: unknown): PermissionChoice["kind"] {
@@ -117,6 +140,9 @@ export class AcpAdapter implements ProviderAdapter {
   /** Bumped by every reset: a session/prompt reply from before it is ignored. */
   private promptGen = 0;
   private aborting = false;
+  /** Unprompted work (ownWork): said since the last prompt; its message's close, and when it last grew. */
+  private ownSaid = false;
+  private ownClose: { timer: NodeJS.Timeout; at: number } | null = null;
   /**
    * The session's file is announced (the chat resumes and locks it). A new session's only from its first turn: agy
    * writes it no sooner, and a restart before then starts a new session.
@@ -135,7 +161,7 @@ export class AcpAdapter implements ProviderAdapter {
     this.name = profile.name;
     this.tools = profile.tools;
     this.availableModes = profile.permissionModes;
-    this.mapper = new AcpMapper({ toolMeta: profile.toolMeta, replyText: profile.replyText });
+    this.mapper = new AcpMapper({ toolMeta: profile.toolMeta, compaction: profile.compaction, replyText: profile.replyText, messageIds: profile.messageIds });
     // No steers: ACP runs one prompt per session at a time, so the host holds what is sent mid-run until it settles.
     this.capabilities = {
       steer: false,
@@ -281,6 +307,7 @@ export class AcpAdapter implements ProviderAdapter {
   private dropRun(): void {
     if (!this.activePrompt) return;
     this.emitAll(this.mapper.finishTurn({ stopReason: "aborted", model: this.modelRef() }));
+    this.emitAll(this.mapper.endCompaction());
     this.emit({ type: "turn_end" });
     this.emit({ type: "run_settled", aborted: true });
     this.resetRunState();
@@ -290,7 +317,41 @@ export class AcpAdapter implements ProviderAdapter {
     this.activePrompt = false;
     this.promptGen++;
     this.aborting = false;
-    this.asks.clear();
+    this.closeAsks();
+    this.ownSaid = false;
+    if (this.ownClose) clearTimeout(this.ownClose.timer);
+    this.ownClose = null;
+  }
+
+  /** Every open approval: answered `cancelled`, and gone from the chat. None outlives its session or an Esc. */
+  private closeAsks(): void {
+    for (const [id, open] of this.asks) {
+      this.asks.delete(id);
+      this.proc?.respond(open.rpcId, { outcome: { outcome: "cancelled" } });
+      this.emit({ type: "ask_closed", id });
+    }
+  }
+
+  /**
+   * The agent works with no prompt running (OpenCode: a background sub-agent, or itself once one or a background
+   * shell ends). It never says that such work is over, so it isn't a run to the core: that would stay "working" and
+   * hold every message. The chat says so once per prompt, and closes the message once it is quiet.
+   */
+  private ownWork(): void {
+    if (!this.ownSaid) {
+      this.ownSaid = true;
+      this.emit({ type: "notice", level: "info", source: "host", text: `${this.name} is working on its own (background work). The chat can't tell when it's done, and Esc doesn't stop it.` });
+    }
+    if (this.ownClose) clearTimeout(this.ownClose.timer);
+    this.ownClose = { timer: setTimeout(() => this.closeOwn(), OWN_QUIET_MS).unref(), at: Date.now() };
+  }
+
+  private closeOwn(): void {
+    if (!this.ownClose) return;
+    const { timer, at } = this.ownClose;
+    clearTimeout(timer);
+    this.ownClose = null;
+    this.emitAll(this.mapper.finishTurn({ stopReason: "stop", model: this.modelRef(), at }));
   }
 
   private promptBlocks(p: { text: string; images: ImageBlock[] }): Rec[] {
@@ -361,7 +422,7 @@ export class AcpAdapter implements ProviderAdapter {
 
     const init = await p.request("initialize", {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, ...(this.profile.clientMeta ? { _meta: this.profile.clientMeta } : {}) },
       clientInfo: { name: CLIENT_NAME, version: CLIENT_VERSION },
     }, 30_000);
 
@@ -388,6 +449,9 @@ export class AcpAdapter implements ProviderAdapter {
     const res = await p.request("session/new", { cwd: this.opts.cwd, mcpServers: [] }, 30_000);
     const sid = str(res?.sessionId);
     if (!sid) throw new AgentError(`${this.name} did not return a sessionId`);
+    // What the old session still wrote meanwhile isn't this one's.
+    this.mapper.reset();
+    this.resetRunState();
     this.sessionId = sid;
     this.fileShown = false;
     // No file yet: it is announced at the first turn (showFile), so a restart before then starts a new one.
@@ -466,6 +530,8 @@ export class AcpAdapter implements ProviderAdapter {
       if (this.profile.sessionBusy?.test(errText(e))) {
         throw new AgentError(`This ${this.name} session is open in another ${this.name} process. Close it there, then use /reload.`, false, true);
       }
+      const folder = e instanceof AcpRpcError && isRec(e.data) ? this.profile.sessionFolder?.(e.data) : undefined;
+      if (folder) throw new AgentError(`This session belongs to ${folder}: open a chat in that folder to resume it.`);
       throw e;
     }
   }
@@ -487,10 +553,19 @@ export class AcpAdapter implements ProviderAdapter {
 
   // ---------------------------------------------------------------- notifications & asks
 
-  private onNotification(method: string, params: Rec): void {
-    if (method !== "session/update") return;
+  /** The sub-agent's session a message is from, by the mark in the first `_meta` that has it; undefined: the chat's own. */
+  private childOf(...from: Rec[]): string | undefined {
+    const key = this.profile.childKey;
+    const mark = key === undefined ? undefined : from.map((r) => r._meta?.[key]).find(Boolean);
+    return mark ? str(mark.id) ?? "" : undefined;
+  }
+
+  private onNotification(method: string, sent: Rec): void {
+    const params: Rec | undefined = method === "session/update" ? sent : this.profile.childUpdate?.(method, sent);
+    if (!params) return;
     const sid = str(params.sessionId);
     if (this.sessionId && sid && sid !== this.sessionId) return;
+    if (typeof params.ended === "string") return this.emitAll(this.mapper.closeChild(params.ended));
     const u = params.update as Rec | undefined;
     if (!u || typeof u !== "object") return;
     const kind = str(u.sessionUpdate);
@@ -532,7 +607,10 @@ export class AcpAdapter implements ProviderAdapter {
 
     if (kind === "current_mode_update") this.setModeCache(str(u.currentModeId));
     const replay = this.replayBuffer !== null;
-    const evs = this.mapper.onUpdate(u, { replay, model: this.modelRef() });
+    const child = this.childOf(u, params);
+    const own = this.profile.worksUnprompted === true && !this.activePrompt && !replay;
+    if (own && WORK.has(kind)) this.ownWork();
+    const evs = this.mapper.onUpdate(u, { replay, model: this.modelRef(), child, own });
     if (replay) {
       for (const ev of evs) {
         if (ev.type === "session" || ev.type === "permission_mode") this.emit(ev);
@@ -545,6 +623,13 @@ export class AcpAdapter implements ProviderAdapter {
 
   private onServerRequest(rpcId: RequestId, method: string, params: Rec): void {
     if (method === "session/request_permission") {
+      // A session the chat has left still works (OpenCode's sub-agents): what it asks isn't this chat's to allow.
+      const sid = str(params.sessionId);
+      if (this.sessionId && sid && sid !== this.sessionId) {
+        this.host?.log(`${this.id}: cancelled an approval of another session (${sid})`);
+        this.proc?.respond(rpcId, { outcome: { outcome: "cancelled" } });
+        return;
+      }
       const askId = `${this.id}-perm-${String(rpcId)}`;
       const tc = (params.toolCall ?? {}) as Rec;
       const options = Array.isArray(params.options) ? (params.options as Rec[]) : [];
@@ -565,8 +650,13 @@ export class AcpAdapter implements ProviderAdapter {
       // An ask may name its call only by id (Devin): the call's card says what it is.
       const seen = str(tc.toolCallId) ? this.mapper.tool(tc.toolCallId) : undefined;
       const toolName = this.profile.toolMeta?.(tc).name ?? str(tc.name) ?? seen?.name ?? str(tc.title);
-      const toolArgs = tc.args ?? tc.rawInput ?? seen?.args;
+      // The ask's own input may be only a part, or empty (OpenCode): it goes over the call's.
+      const callArgs = seen?.args;
+      const input: unknown = tc.args ?? tc.rawInput;
+      const toolArgs = isRec(input) && isRec(callArgs) ? { ...callArgs, ...input } : input ?? callArgs;
+      const background = seen?.background || this.childOf(tc, params) !== undefined;
       const ask: Ask = {
+        ...(background ? { background: true as const } : {}),
         id: askId,
         kind: "permission",
         title: str(tc.title) ?? (toolName ? `Allow ${toolName}?` : "Allow action?"),
@@ -602,9 +692,11 @@ export class AcpAdapter implements ProviderAdapter {
     // One prompt at a time: capabilities.steer is false, so the host holds what is sent mid-run.
     if (this.activePrompt) throw new AgentError(`${this.name} is still working: send it after this run, or press Esc to stop.`);
 
+    this.closeOwn();
+    this.ownSaid = false;
     this.activePrompt = true;
     this.aborting = false;
-    this.mapper.reset();
+    this.mapper.reset(this.profile.worksUnprompted);
     const gen = this.promptGen;
     this.emit({
       type: "user_message",
@@ -640,8 +732,10 @@ export class AcpAdapter implements ProviderAdapter {
       ...(end.usage ? { usage: end.usage } : {}),
       ...(!aborted && end.error ? { error: end.error } : {}),
     }));
+    this.emitAll(this.mapper.endCompaction());
     this.emit({ type: "turn_end" });
-    this.emit({ type: "run_settled", aborted });
+    const running = this.mapper.runningInBackground();
+    this.emit({ type: "run_settled", aborted, ...(running.length ? { running } : {}) });
   }
 
   /** Nothing to drop: the host holds every message sent mid-run (capabilities.steer is false). */
@@ -652,11 +746,7 @@ export class AcpAdapter implements ProviderAdapter {
   abort(): void {
     if (!this.proc || this.proc.exited || !this.sessionId) return;
     this.aborting = true;
-    for (const [id, open] of this.asks) {
-      this.asks.delete(id);
-      this.proc.respond(open.rpcId, { outcome: { outcome: "cancelled" } });
-      this.emit({ type: "ask_closed", id });
-    }
+    this.closeAsks();
     this.proc.notify("session/cancel", { sessionId: this.sessionId });
   }
 
@@ -670,9 +760,9 @@ export class AcpAdapter implements ProviderAdapter {
     kind: "agent",
     list: async (scope: SessionScope): Promise<SessionInfo[]> => {
       const proc = this.require();
-      const params: Rec = scope === "cwd" ? { cwd: this.opts.cwd } : {};
-      const res = await proc.request("session/list", params, 15_000);
-      const raw = (Array.isArray(res?.sessions) ? (res.sessions as Rec[]) : []).filter((s) => typeof s?.sessionId === "string");
+      const key = this.profile.childKey;
+      const raw = (await this.listSessions(proc, scope === "cwd" ? { cwd: this.opts.cwd } : {}))
+        .filter((s) => typeof s?.sessionId === "string" && !(key && s._meta?.[key]));
       const files = this.profile.sessionFiles(raw.map((s) => s.sessionId));
       return raw
         .map((s) => {
@@ -691,6 +781,28 @@ export class AcpAdapter implements ProviderAdapter {
         });
     },
   };
+
+  /** Every page of session/list. A later page that fails leaves the ones before it. */
+  private async listSessions(proc: AcpProcess, params: Rec): Promise<Rec[]> {
+    const out: Rec[] = [];
+    const seen = new Set<string>(); // cursors asked for: one repeated ends the walk
+    for (let cursor: string | undefined; ; ) {
+      let res: Rec | null;
+      try {
+        res = await proc.request("session/list", { ...params, ...(cursor ? { cursor } : {}) }, 15_000);
+      } catch (e) {
+        if (!cursor) throw e;
+        this.host?.log(`session/list, a later page: ${errText(e)}`);
+        return out;
+      }
+      const page = Array.isArray(res?.sessions) ? (res.sessions as Rec[]) : [];
+      out.push(...page);
+      cursor = str(res?.nextCursor);
+      // OpenCode's last page has a cursor too: the one after it is empty.
+      if (!cursor || !page.length || seen.has(cursor)) return out;
+      seen.add(cursor);
+    }
+  }
 
   async listModels(): Promise<AgentModel[]> {
     const opt = this.configOpt("model");
@@ -731,11 +843,14 @@ export class AcpAdapter implements ProviderAdapter {
 
   // ---------------------------------------------------------------- settings & sessions
 
-  async setModel(_provider: string, id: string): Promise<void> {
+  async setModel(provider: string, modelId: string): Promise<void> {
     const proc = this.require();
     const sessionId = this.requireSession();
     const opt = this.configOpt("model");
-    if (opt && Array.isArray(opt.options) && opt.options.some((o: Rec) => o?.value === id)) {
+    const offers = (v: string) => Array.isArray(opt?.options) && opt.options.some((o: Rec) => o?.value === v);
+    // An agent's own id may be "provider/model" (OpenCode): typed as it is, the core splits it.
+    const id = !offers(modelId) && offers(`${provider}/${modelId}`) ? `${provider}/${modelId}` : modelId;
+    if (opt && offers(id)) {
       try {
         const res = await this.setConfigOption(proc, sessionId, "model", id);
         if (Array.isArray(res?.configOptions)) this.configOptions = res.configOptions;
@@ -748,7 +863,13 @@ export class AcpAdapter implements ProviderAdapter {
         opt.currentValue = id;
       }
     }
-    await proc.request("session/set_model", { sessionId, modelId: id }, 15_000);
+    try {
+      await proc.request("session/set_model", { sessionId, modelId: id }, 15_000);
+    } catch (e) {
+      // An agent with only the model option (OpenCode), and not this one in it.
+      if (opt && !offers(id) && e instanceof AcpRpcError && e.code === -32601) throw new AgentError(`${this.name} has no model ${provider}/${modelId}. /model lists the ones it has.`);
+      throw e;
+    }
     this.currentModelId = id;
     this.emitConfigState();
   }

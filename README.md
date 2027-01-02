@@ -8,7 +8,7 @@
   <a href="#features">features</a> · <a href="#install">install</a> · <a href="#quick-start">quick start</a> · <a href="#keys">keys</a> · <a href="#configuration">configuration</a> · <a href="#limitations">limitations</a> · <a href="CHANGELOG.md">changelog</a>
 </p>
 
-A native chat for **Pi, Claude Code, Codex, Antigravity, omp and Devin** in the
+A native chat for **Pi, Claude Code, Codex, Antigravity, omp, Devin and OpenCode** in the
 [Herdr](https://herdr.dev) desktop app, in place of their terminal UIs. Each
 agent is the CLI you already use, with your login, settings, extensions,
 skills and sessions. The chat only draws it.
@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
 ## Features
 
 - **One chat for every agent** - the same timeline, keys and pickers for Pi,
-  Claude Code, Codex, Antigravity, omp and Devin. Each control shows only where the agent
+  Claude Code, Codex, Antigravity, omp, Devin and OpenCode. Each control shows only where the agent
   supports it.
 - **Readable answers** - streaming markdown, highlighted code, Mermaid
   diagrams you can zoom, and tool cards with diffs and exit codes.
@@ -35,7 +35,7 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   switches made anywhere, the agent's own included.
 - **Usage limits** - your Claude Code or Codex subscription's windows under
   the composer (`5h 12% · week 57%`), with where they come from and when
-  each starts over in the tooltip. Pi, Antigravity, omp and Devin report
+  each starts over in the tooltip. Pi, Antigravity, omp, Devin and OpenCode report
   none, so they show none. They come with the agent's responses, so a new
   chat shows them after its first answer.
 - **Slash commands and skills** - your commands, prompt templates and
@@ -59,7 +59,8 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   `PATH`.
 - **Node 20** or later.
 - At least one agent on `PATH`, signed in: `pi` (1.5 or later), `claude`,
-  `codex`, `agy` (Antigravity), `omp` (oh-my-pi) or `devin` (Devin CLI).
+  `codex`, `agy` (Antigravity), `omp` (oh-my-pi), `devin` (Devin CLI) or `opencode`
+  (OpenCode).
 - macOS, Linux or Windows. On Linux, pasting an image needs `wl-paste`
   (wl-clipboard, Wayland) or `xclip` (X11), and large images are shrunk with
   ImageMagick when it's installed (else sent as they are). On Windows, the
@@ -179,6 +180,15 @@ stay). `limits: false` hides the usage limits under the composer.
 - **Continue as chat on Codex guesses the session** when Codex runs on its
   shared daemon (the default): the newest session in that folder. With
   `codex --no-daemon` it's exact.
+- **OpenCode: experimental.** Made for version 2, and tried on Linux only, with a
+  stand-in model; please report what breaks. When a background command or
+  sub-agent ends, OpenCode goes on by itself. The chat shows what it writes and
+  says so, but it can't tell when that work is done, and Esc doesn't stop it.
+  If you leave a session while its background command runs and come back, what
+  OpenCode writes when it ends shows only after another `/resume`. While
+  you're away from a session, what its sub-agents ask is declined. If you come
+  back before a sub-agent asks, its approval isn't shown and it waits.
+  `/compact` isn't in the menu but works when typed.
 - **Codex reports no cost**, so its meter shows tokens only.
 - **Not in the command palette.** Use the keys.
 
