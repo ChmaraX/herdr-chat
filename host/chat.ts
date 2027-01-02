@@ -162,8 +162,8 @@ export type ChatOptions = {
  * `text` and `images` (paths) are what was sent, for taking a queued one back.
  */
 type Sent = { source: UserSource; from?: string; item?: string; text: string; images: string[] };
-/** A follow-up the host holds until the run settles. */
-type Held = { id: string; text: string; images: string[]; from?: string };
+/** A message the host holds: a follow-up until the run settles, a new chat's first message until the agent is up. `source`: its user item's, default "queued". */
+type Held = { id: string; text: string; images: string[]; from?: string; source?: UserSource };
 const NO_QUEUE: EventOf<"queue_changed"> = { type: "queue_changed", steering: [], followUp: [] };
 /** Unconfirmed messages kept: one whose echo never comes (aborted before its turn started) is dropped after this many newer ones. */
 const MAX_UNCONFIRMED = 100;
@@ -563,7 +563,7 @@ export class Chat {
     if (this.stalledPrefixes().some((p) => this.state.error?.startsWith(p))) this.set({ error: null });
     // A startup dialog with a timeout: the agent resolved it itself, which is how it got past startup.
     for (const d of this.dialogs.filter((d) => d.timeoutAt !== undefined)) this.removeDialog(d.id);
-    this.refreshCommands();
+    const commands = this.refreshCommands();
     this.refreshStats();
     // Stay "starting" until the history is in, so a send can't race the timeline swap.
     if (sessionFile !== null || info.hasHistory) {
@@ -582,7 +582,12 @@ export class Chat {
       this.runActive = true;
       this.adapter.watchRun?.();
     }
+    if (this.held.length) {
+      await commands; // the first message's leading skills are split by the agent's list
+      if (gen !== this.generation) return;
+    }
     if (this.state.phase === "starting") this.set({ phase: this.runActive || info.streaming ? "working" : "idle" });
+    this.drainHeld(); // the first message, before any send that waited for the agent
     this.readyResolve?.();
   }
 
@@ -622,6 +627,7 @@ export class Chat {
 
   private fatal(msg: string): void {
     this.set({ phase: "error", error: msg, historyPending: false });
+    this.returnHeld();
     this.notice("error", msg);
   }
 
@@ -822,7 +828,13 @@ export class Chat {
     this.publishQueue();
   }
 
-  /** The held follow-ups go back to the composer, unsent: the run was stopped or failed, or the agent went away. */
+  /** A new chat's first message, given before `start`: sent once the agent is up, however long that takes; back to the composer if it fails to start. */
+  holdFirst(text: string): void {
+    this.held.push({ id: randomUUID(), text, images: [], source: "composer" });
+    this.publishQueue();
+  }
+
+  /** The held messages go back to the composer, unsent: the run was stopped or failed, or the agent went away or didn't start. */
   private returnHeld(): void {
     if (!this.held.length) return;
     const texts = this.held.map((h) => h.text);
@@ -849,9 +861,9 @@ export class Chat {
       returned = true;
       this.returnToComposer([h.text]);
     };
-    this.send({ text: h.text, images: h.images, mode: "auto", source: "queued", from: h.from }, { onRejected: giveBack })
+    this.send({ text: h.text, images: h.images, mode: "auto", source: h.source ?? "queued", from: h.from }, { onRejected: giveBack })
       .catch((e) => {
-        if (!returned) this.notice("error", `Could not send the follow-up: ${errText(e)}`);
+        if (!returned) this.notice("error", `Could not send the ${h.source ? "first message" : "follow-up"}: ${errText(e)}`);
         giveBack();
       })
       .finally(() => {
@@ -1106,9 +1118,10 @@ export class Chat {
       });
   }
 
-  private refreshCommands(): void {
+  /** Reads the agent's commands again; resolves when they are in, or the agent couldn't say. */
+  private async refreshCommands(): Promise<void> {
     if (!this.adapter.alive) return;
-    this.adapter
+    await this.adapter
       .commands()
       .then((list) => {
         this.agentCommands = list;
@@ -1339,6 +1352,8 @@ export class Chat {
     const inLane = to === "steer" ? this.agentQueue.steeringIds?.includes(id) : this.held.some((h) => h.id === id) || this.agentQueue.followUpIds?.includes(id);
     if (inLane) return {};
     if (to === "steer" && !this.state.capabilities.steer) throw new Error(`${this.agent} takes no steers: it gets this after the run.`);
+    // A new chat's first message: there is no run to steer, and it stays held so a failed start can give it back.
+    if (to === "steer" && this.state.phase === "starting") throw new Error(`${this.agent} is still starting: it gets this as soon as it is ready.`);
     const m = await this.takeQueued(id);
     const args = { text: m.text, images: m.images, ...(m.from ? { from: m.from } : {}) };
     // It has left its lane: rejected, it goes back to the composer, as a held follow-up does (drainHeld).

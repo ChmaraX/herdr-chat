@@ -249,16 +249,18 @@ export function queueLabels(s) {
 // first out: steering (blue, the agent's next turn), then the follow-ups
 // (yellow, after this run). A row the host can take back (queue.*Removable)
 // opens for editing on a click, and has ⇄ (to the other lane) and ×.
-// A report's row says who sent it.
+// A report's row says who sent it. While the agent starts, the follow-up lane
+// holds a new chat's first message (protocol v3.13): no run to wait for or steer.
 export function queueChips(v, s, t) {
   const q = s.queue ?? {};
+  const starting = s.phase === "starting";
   const lane = (kind, texts, ids, removable, from, color, iconName, title) => {
     if (!texts?.length) return null;
     const rows = texts.map((x, i) => {
       const id = ids?.[i] ?? null;
       const can = Boolean(id && removable?.[i]);
       // ⇄ to the steering lane only for an agent that takes steers.
-      const movable = can && (kind === "steer" || s.capabilities?.steer !== false);
+      const movable = can && !starting && (kind === "steer" || s.capabilities?.steer !== false);
       const who = from?.[i] ?? null;
       const text = x.trim();
       const btn = (name, tip, what) => div().id(`queued-${name}-${kind}-${i}`).flex_none().p(3).rounded(5).cursor_pointer().text_color(t.dim)
@@ -281,7 +283,8 @@ export function queueChips(v, s, t) {
       .children(rows);
   };
   const steer = lane("steer", q.steering, q.steeringIds, q.steeringRemovable, q.steeringFrom, t.ansi4, "corner-up-right", "Steer: next turn");
-  const follow = lane("followUp", q.followUp, q.followUpIds, q.followUpRemovable, q.followUpFrom, t.ansi3, "clock", "Follow-up: after this run");
+  const follow = lane("followUp", q.followUp, q.followUpIds, q.followUpRemovable, q.followUpFrom, t.ansi3, "clock",
+    starting ? `First message: sent when ${v.providerName()} is ready` : "Follow-up: after this run");
   if (!steer && !follow) return null;
   return v_flex().w_full().gap(6).children([steer, follow].filter(Boolean));
 }

@@ -146,6 +146,7 @@ export default class HerdrChat extends View {
       chat: this.chat,
       cwd: this.cwd ?? home(),
       session: p.session ?? null,
+      prompt: typeof p.prompt === "string" ? p.prompt : null,
       provider: this.provider,
       hostEnv: p.hostEnv ?? null,
       // Continue as chat on a top-level Pi TUI (new-chat's continueInPlace): its pid, model and thinking.
@@ -430,6 +431,13 @@ export default class HerdrChat extends View {
     if (this.flashText && Date.now() - this.flashText.at > 6000) { this.flashText = null; changed = true; }
     if (this.confirmClose && Date.now() - this.confirmClose > 10000) { this.confirmClose = null; changed = true; }
     if (this.store.state.dialog?.timeoutAt) changed = true;
+    if (this.lostViews) {
+      for (const e of this.lostViews) try { e.release(); } catch {} // most are released already
+      this.lostViews = null;
+      this.syncCode(cx);
+      this.syncOutputs(cx);
+      changed = true;
+    }
     if (changed) { this.debug.mark(); cx.notify(); }
   }
 
@@ -796,6 +804,20 @@ export default class HerdrChat extends View {
       seen.add(id);
     }
     for (const [id, v] of this.outputViews) if (!seen.has(id)) { v.entity.release(); this.outputViews.delete(id); this.codeSel.delete(`out:${id}`); }
+  }
+
+  // An item's retained views (its blocks', an open tool card's output), one of them released under the chat
+  // (`err`, rich.js withViews): out of the maps now, so the render draws the item without them; released
+  // and made again on the next tick (not in render).
+  dropViews(id, err) {
+    const lost = [];
+    for (const [k, v] of this.codeViews) if (k.startsWith(`${id}:`)) { lost.push(v.entity); this.codeViews.delete(k); this.codeSel.delete(k); }
+    const out = this.outputViews.get(id);
+    if (out) { lost.push(out.entity); this.outputViews.delete(id); this.codeSel.delete(`out:${id}`); }
+    if (!lost.length) return false;
+    (this.lostViews ??= []).push(...lost);
+    this.log(`views of ${id} dropped, to make again: ${message(err)}`);
+    return true;
   }
 
   setCodeProps(key, b, cx) {
@@ -2302,7 +2324,7 @@ export default class HerdrChat extends View {
     return {
       t, mono: monoFont(), expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), now: Date.now(),
       codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
-      codeView: (key) => this.codeViews.get(key)?.entity ?? null, outputView: (id) => this.outputViews.get(id)?.entity ?? null,
+      codeView: (key) => this.codeViews.get(key)?.entity ?? null, dropViews: (id, err) => this.dropViews(id, err), outputView: (id) => this.outputViews.get(id)?.entity ?? null,
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
       enlarge: (p, size, cx) => this.enlarge(p, size, cx), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
