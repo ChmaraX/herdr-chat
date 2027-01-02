@@ -297,20 +297,20 @@ fi
 
 # --- flow: a long streamed answer; scroll up; the window closes and comes back ---------------
 if want stream; then
-  step "a long streamed answer: stick to the bottom, scroll up, ↓ Latest"
+  step "a long streamed answer: its start is held at the top, ↓ Latest, scroll up"
   CHAT=$(open_chat stream long-markdown)
   ready
   send_text "write the long answer"
   expect '[ "$(d "any(i.get(\"streaming\") for i in d[\"items\"] if i[\"kind\"]==\"assistant\")")" = true ]' "the answer streams" 10
-  # Pinned: the streaming answer stays in the rows drawn, and the view's top moves down as it grows.
-  # (Its top read at once: the frames probe takes a second or two, and the answer streams for a few.)
+  # Followed until it fills the view, then held: its first line at the view's top, below what came before it (#121).
   A=$(d "[i['id'] for i in d['items'] if i['kind']=='assistant' and i.get('streaming')][0]")
-  T1=$(d 'd["top"]')
   shot stream-1-streaming 0.2
-  if needs_frames "the view follows the streaming answer (rows and top, while drawing)"; then
-    expect '[ "$(d "\"$A\" in d[\"shown\"] and d[\"top\"] > $T1")" = true ]' "the view follows the streaming answer: drawn, its top moving down (from $T1 px)" 8
+  if needs_frames "the long answer's first line is held at the view's top"; then
+    expect '[ "$(d "d[\"top\"] > 0 and not d[\"sticky\"] and any(r[\"id\"] == \"$A\" and r[\"y\"] == 0 for r in d[\"rowsAt\"])")" = true ]' "the long answer's first line is held at the view's top" 8
   fi
-  if needs_frames "scrolling up unsticks, ↓ Latest sticks again"; then
+  if needs_frames "↓ Latest sticks, scrolling up unsticks, ↓ Latest sticks again"; then
+    cmd click:latest
+    expect '[ "$(d "d[\"sticky\"]")" = true ]' "↓ Latest lets go of the held answer and sticks" 5
     cmd scroll:up
     expect '[ "$(d "d[\"sticky\"]")" = false ]' "scrolling up unsticks (the ↓ Latest pill shows)" 5
     shot stream-2-scrolled-up 0.2
